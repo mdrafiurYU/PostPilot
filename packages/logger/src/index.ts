@@ -103,6 +103,8 @@ export function requestIdMiddleware(serviceLogger: Logger) {
 
 // Extend Express Request type globally
 declare global {
+  // Module augmentation requires a namespace declaration.
+  // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
       requestId?: string

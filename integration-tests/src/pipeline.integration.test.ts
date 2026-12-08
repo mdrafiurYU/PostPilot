@@ -33,6 +33,9 @@ vi.mock('../../services/transcoder/src/messageBus.js', () => makeMessageBusMock(
 vi.mock('../../services/repurposing-engine/src/messageBus.js', () => makeMessageBusMock())
 vi.mock('../../services/targeting-engine/src/messageBus.js', () => makeMessageBusMock())
 vi.mock('../../services/publishing-service/src/messageBus.js', () => makeMessageBusMock())
+vi.mock('../../services/publishing-service/src/batchBroadcast.js', () => ({
+  broadcastBatchStatusUpdate: vi.fn().mockResolvedValue(undefined),
+}))
 
 // ─── Mock: compression-engine heavy I/O ──────────────────────────────────────
 
@@ -81,6 +84,7 @@ vi.mock('../../services/compression-engine/src/vmafScoring.js', async (importOri
 vi.mock('../../services/compression-engine/src/s3.js', () => ({
   uploadToS3: vi.fn().mockResolvedValue(undefined),
   uploadStringToS3: vi.fn().mockResolvedValue(undefined),
+  downloadFromS3: vi.fn().mockResolvedValue('/tmp/source.mp4'),
 }))
 
 vi.mock('../../services/compression-engine/src/db.js', () => ({
@@ -116,6 +120,7 @@ vi.mock('../../services/transcoder/src/adaptationPipeline.js', () => ({
 
 vi.mock('../../services/transcoder/src/s3.js', () => ({
   uploadToS3: vi.fn().mockResolvedValue(undefined),
+  downloadFromS3: vi.fn().mockResolvedValue('/tmp/source.mp4'),
 }))
 
 vi.mock('../../services/transcoder/src/db.js', () => ({
@@ -320,8 +325,11 @@ const repurposingMessageBus = await import('../../services/repurposing-engine/sr
 const targetingMessageBus = await import('../../services/targeting-engine/src/messageBus.js')
 
 // Trigger module-level subscribe() calls
-await import('../../services/repurposing-engine/src/index.js')
-await import('../../services/targeting-engine/src/index.js')
+const { startWorker: startRepurposingWorker } = await import('../../services/repurposing-engine/src/index.js')
+const { initializeMessageBus: initTargeting } = await import('../../services/targeting-engine/src/index.js')
+
+await startRepurposingWorker()
+await initTargeting()
 
 // Capture the registered handlers from the subscribe mocks
 const repurposingHandler = vi.mocked(repurposingMessageBus.subscribe).mock.calls.find(

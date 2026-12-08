@@ -56,6 +56,7 @@ vi.mock('./vmafScoring.js', async (importOriginal) => {
 vi.mock('./s3.js', () => ({
   uploadToS3: vi.fn().mockResolvedValue(undefined),
   uploadStringToS3: vi.fn().mockResolvedValue(undefined),
+  downloadFromS3: vi.fn().mockResolvedValue('/tmp/source.mp4'),
 }))
 
 vi.mock('./db.js', () => ({
@@ -198,7 +199,7 @@ describe('Compression Engine smoke tests', () => {
       const { handleAssetUploaded } = await import('./index.js')
       const { updateAssetStatus, insertRendition, upsertAdaptation } = await import('./db.js')
       const { publishEvent } = await import('./messageBus.js')
-      const { uploadToS3, uploadStringToS3 } = await import('./s3.js')
+      const { uploadStringToS3 } = await import('./s3.js')
 
       const event = makeAssetUploadedEvent('asset-smoke-1')
 

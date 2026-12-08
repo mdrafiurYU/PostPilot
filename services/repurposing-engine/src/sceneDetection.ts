@@ -6,7 +6,8 @@ const logger = createLogger('repurposing-engine')
 
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { uploadToS3 } from './s3.js'
+import { unlink } from 'fs/promises'
+import { uploadToS3, downloadFromS3 } from './s3.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -41,38 +42,41 @@ async function detectScenesWithFFmpeg(
   assetS3Key: string,
   durationSeconds: number
 ): Promise<SceneCandidate[]> {
-  const bucket = process.env.GCS_BUCKET ?? process.env.S3_BUCKET ?? 'postpilot-assets'
-  const gcsPublicUrl = process.env.GCS_PUBLIC_URL ?? process.env.S3_PUBLIC_URL ?? `https://storage.googleapis.com/${bucket}`
-  const inputUrl = `${gcsPublicUrl}/${assetS3Key}`
+  const tmpInput = `/tmp/scdet_${Date.now()}_${assetS3Key.replace(/\//g, '_')}`
+  await downloadFromS3(assetS3Key, tmpInput)
 
-  // Use scdet filter to detect scene changes; output timestamps to stderr
-  const { stderr } = await execFileAsync('ffprobe', [
-    '-v', 'quiet',
-    '-show_frames',
-    '-select_streams', 'v',
-    '-f', 'lavfi',
-    `movie=${inputUrl},scdet=threshold=10`,
-    '-print_format', 'json',
-  ])
+  try {
+    // Use scdet filter to detect scene changes; output timestamps to stderr
+    const { stderr } = await execFileAsync('ffprobe', [
+      '-v', 'quiet',
+      '-show_frames',
+      '-select_streams', 'v',
+      '-f', 'lavfi',
+      `movie=${tmpInput},scdet=threshold=10`,
+      '-print_format', 'json',
+    ])
 
-  const boundaries: number[] = [0]
+    const boundaries: number[] = [0]
 
-  // Parse scene change timestamps from ffprobe output
-  const lines = stderr.split(/\r?\n/)
-  for (const line of lines) {
-    const match = line.match(/pts_time:([\d.]+)/)
-    if (match) {
-      const t = parseFloat(match[1])
-      if (t > 0 && t < durationSeconds) {
-        boundaries.push(t)
+    // Parse scene change timestamps from ffprobe output
+    const lines = stderr.split(/\r?\n/)
+    for (const line of lines) {
+      const match = line.match(/pts_time:([\d.]+)/)
+      if (match) {
+        const t = parseFloat(match[1])
+        if (t > 0 && t < durationSeconds) {
+          boundaries.push(t)
+        }
       }
     }
+
+    boundaries.push(durationSeconds)
+    boundaries.sort((a, b) => a - b)
+
+    return boundariesToCandidates(boundaries)
+  } finally {
+    await unlink(tmpInput).catch(() => undefined)
   }
-
-  boundaries.push(durationSeconds)
-  boundaries.sort((a, b) => a - b)
-
-  return boundariesToCandidates(boundaries)
 }
 
 function generateSyntheticScenes(durationSeconds: number): SceneCandidate[] {
@@ -226,22 +230,26 @@ async function extractClipWithFFmpeg(
   candidate: SceneCandidate,
   s3Key: string
 ): Promise<void> {
-  const bucket = process.env.GCS_BUCKET ?? process.env.S3_BUCKET ?? 'postpilot-assets'
-  const gcsPublicUrl = process.env.GCS_PUBLIC_URL ?? process.env.S3_PUBLIC_URL ?? `https://storage.googleapis.com/${bucket}`
-  const inputUrl = `${gcsPublicUrl}/${assetS3Key}`
+  const tmpInput = `/tmp/clip_src_${Date.now()}_${assetS3Key.replace(/\//g, '_')}`
   const duration = candidate.endSeconds - candidate.startSeconds
   const tmpOutput = `/tmp/${s3Key.replace(/\//g, '_')}`
 
-  await execFileAsync('ffmpeg', [
-    '-ss', String(candidate.startSeconds),
-    '-i', inputUrl,
-    '-t', String(duration),
-    '-c', 'copy',
-    '-y',
-    tmpOutput,
-  ])
+  await downloadFromS3(assetS3Key, tmpInput)
+  try {
+    await execFileAsync('ffmpeg', [
+      '-ss', String(candidate.startSeconds),
+      '-i', tmpInput,
+      '-t', String(duration),
+      '-c', 'copy',
+      '-y',
+      tmpOutput,
+    ])
 
-  await uploadToS3(tmpOutput, s3Key)
+    await uploadToS3(tmpOutput, s3Key)
+  } finally {
+    await unlink(tmpInput).catch(() => undefined)
+    await unlink(tmpOutput).catch(() => undefined)
+  }
 }
 
 async function stubExtractClip(s3Key: string): Promise<void> {

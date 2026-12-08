@@ -1,6 +1,7 @@
 'use client'
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useSession } from 'next-auth/react'
 import { getChannels, deleteChannel, channelsKeys } from '@/lib/api/channels'
 import ChannelCard from './ChannelCard'
 import ConnectButton from './ConnectButton'
@@ -30,10 +31,13 @@ function ChannelListSkeleton() {
 
 export default function ChannelList() {
   const queryClient = useQueryClient()
+  const { data: session } = useSession()
+  const creatorId = session?.creatorId
 
   const { data: channels, isLoading, isError, refetch } = useQuery({
     queryKey: channelsKeys.all,
-    queryFn: getChannels,
+    queryFn: () => getChannels(creatorId!),
+    enabled: !!creatorId,
   })
 
   const disconnectMutation = useMutation({
@@ -109,6 +113,7 @@ export default function ChannelList() {
               key={platform}
               platform={platform}
               channelCount={countByPlatform[platform]}
+              creatorId={creatorId}
             />
           ))}
         </div>

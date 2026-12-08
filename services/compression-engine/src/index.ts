@@ -16,18 +16,20 @@ import {
   encodeRendition,
   RENDITION_SPECS,
 } from './encodingPipeline.js'
-import { computeVmaf, checkVmafThreshold, recordQualityShortfall } from './vmafScoring.js'
+import { computeVmaf, recordQualityShortfall } from './vmafScoring.js'
 import { generateHlsManifest } from './manifestGeneration.js'
 import { convertToWebP, isImageFormat } from './imageConversion.js'
-import { uploadToS3, uploadStringToS3 } from './s3.js'
+import { uploadToS3, uploadStringToS3, downloadFromS3 } from './s3.js'
 import { subscribe, publishEvent, startConsuming, disconnect } from './messageBus.js'
 import {
   getAssetById,
   updateAssetStatus,
   insertRendition,
-  getRenditionsByAssetId,
   upsertAdaptation,
+  pingDatabase,
+  closePool,
 } from './db.js'
+import { pingRedis, closeHealthRedis } from '@postpilot/queue'
 import { unlink } from 'fs/promises'
 
 // ─── Creator tier lookup (stub) ───────────────────────────────────────────────
@@ -79,29 +81,33 @@ async function processImageAsset(assetId: string, s3Key: string, format: string)
     return
   }
 
-  // In production: download from S3 to a temp path
   const localPath = `/tmp/${assetId}_original.${format}`
+  await downloadFromS3(s3Key, localPath)
 
-  const result = await convertToWebP(localPath)
-  const webpS3Key = s3Key.replace(/\.[^.]+$/, '.webp')
-  await uploadToS3(result.outputPath, webpS3Key)
+  try {
+    const result = await convertToWebP(localPath)
+    const webpS3Key = s3Key.replace(/\.[^.]+$/, '.webp')
+    await uploadToS3(result.outputPath, webpS3Key)
 
-  if (!result.meetsTarget) {
-    logger.warn(
-      `[compression-engine] WebP conversion for ${assetId} achieved ` +
-        `${(result.compressionRatio * 100).toFixed(1)}% of original size ` +
-        `(target: ≤75%)`,
+    if (!result.meetsTarget) {
+      logger.warn(
+        `[compression-engine] WebP conversion for ${assetId} achieved ` +
+          `${(result.compressionRatio * 100).toFixed(1)}% of original size ` +
+          `(target: ≤75%)`,
+      )
+    }
+
+    logger.info(
+      `[compression-engine] image ${assetId} converted to WebP: ` +
+        `${result.originalSizeBytes} → ${result.webpSizeBytes} bytes ` +
+        `(${(result.compressionRatio * 100).toFixed(1)}%)`,
     )
+
+    // Cleanup temp file
+    await unlink(result.outputPath).catch(() => undefined)
+  } finally {
+    await unlink(localPath).catch(() => undefined)
   }
-
-  logger.info(
-    `[compression-engine] image ${assetId} converted to WebP: ` +
-      `${result.originalSizeBytes} → ${result.webpSizeBytes} bytes ` +
-      `(${(result.compressionRatio * 100).toFixed(1)}%)`,
-  )
-
-  // Cleanup temp file
-  await unlink(result.outputPath).catch(() => undefined)
 }
 
 // ─── Video processing (Tasks 3.3, 3.5, 3.10, 3.12) ──────────────────────────
@@ -110,12 +116,13 @@ async function processVideoAsset(
   assetId: string,
   creatorId: string,
   s3Key: string,
-  sourceFileSizeBytes: number,
+  _sourceFileSizeBytes: number,
 ): Promise<void> {
-  // In production: download from S3 to a temp path
   const localSourcePath = `/tmp/${assetId}_source.mp4`
+  await downloadFromS3(s3Key, localSourcePath)
 
-  // 1. Probe source video metadata
+  try {
+    // 1. Probe source video metadata
   const probe = await probeVideo(localSourcePath)
   logger.info(
     `[compression-engine] probed ${assetId}: ${probe.width}x${probe.height}, ${probe.durationSeconds}s, audio: ${probe.audioChannelLayout}`,
@@ -268,11 +275,26 @@ async function processVideoAsset(
       `[compression-engine] ${qualityShortfalls.length} quality shortfall(s) for asset ${assetId}`,
     )
   }
+  } finally {
+    await unlink(localSourcePath).catch(() => undefined)
+  }
 }
 
 // ─── Cloud Run HTTP Health Server ─────────────────────────────────────────────
 
 const app: Express = express()
+
+// ─── Readiness check ─────────────────────────────────────────────────────
+// Verifies the service can reach its database (Cloud Run readiness probe).
+app.get('/ready', async (_req: Request, res: Response) => {
+  try {
+    await pingDatabase()
+    await pingRedis()
+    res.json({ status: 'ready', service: 'compression-engine' })
+  } catch {
+    res.status(503).json({ status: 'not_ready', service: 'compression-engine' })
+  }
+})
 
 app.get('/health', (_req: Request, res: Response) => {
   res.json({
@@ -281,13 +303,17 @@ app.get('/health', (_req: Request, res: Response) => {
   })
 })
 
+let httpServer: import('http').Server | undefined
+
 const PORT = Number(process.env.PORT || 8080)
 
-app.listen(PORT, '0.0.0.0', () => {
-  logger.info(
-    `[compression-engine] health server listening on port ${PORT}`,
-  )
-})
+if (process.env.NODE_ENV !== 'test') {
+  httpServer = app.listen(PORT, '0.0.0.0', () => {
+    logger.info(
+      `[compression-engine] health server listening on port ${PORT}`,
+    )
+  })
+}
 
 
 // ─── Worker startup ───────────────────────────────────────────────────────────
@@ -335,3 +361,40 @@ process.on('SIGTERM', async () => {
 })
 
 export { handleAssetUploaded, app }
+
+// ─── Graceful shutdown ─────────────────────────────────────────────────────
+// Cloud Run sends SIGTERM before killing the instance. Stop accepting
+// requests, release the DB pool, then exit (forced after 10s).
+if (process.env.NODE_ENV !== 'test') {
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info(`[${signal}] received, shutting down`)
+    const forceExit = setTimeout(() => process.exit(1), 10_000)
+    forceExit.unref()
+
+    try {
+      await disconnect()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to drain message bus',
+      )
+    }
+    await closeHealthRedis().catch(() => undefined)
+
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
+    }
+    try {
+      await closePool()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to close resources',
+      )
+    }
+    process.exit(0)
+  }
+
+  process.once('SIGTERM', () => void shutdown('SIGTERM'))
+  process.once('SIGINT', () => void shutdown('SIGINT'))
+}

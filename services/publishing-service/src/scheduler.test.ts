@@ -5,15 +5,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import fc from 'fast-check'
 import type { Post, Channel } from '@postpilot/types'
+import { PlatformApiError } from './platformAdapters.js'
 
 // ─── Module mocks ─────────────────────────────────────────────────────────────
 
 vi.mock('./db.js', () => ({
-  getScheduledPostsDue: vi.fn(),
+  claimScheduledPostsDue: vi.fn(),
+  requeueStalePublishing: vi.fn().mockResolvedValue(0),
+  getPostById: vi.fn(),
   updatePostStatus: vi.fn().mockResolvedValue(undefined),
+  updatePostScheduledAt: vi.fn().mockResolvedValue(undefined),
   getChannelById: vi.fn(),
   updateChannelStatus: vi.fn().mockResolvedValue(undefined),
   cancelPostsByChannel: vi.fn().mockResolvedValue(undefined),
+  incrementChannelPostCount: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('./messageBus.js', () => ({
@@ -73,7 +78,7 @@ describe('handlePublishError', () => {
   })
 
   it('marks post as failed immediately on 400 error (no retry)', async () => {
-    const { handlePublishError, PlatformApiError } = await import('./scheduler.js')
+    const { handlePublishError } = await import('./scheduler.js')
     const { updatePostStatus } = await import('./db.js')
     const { publishEvent } = await import('./messageBus.js')
     const { getPlatformAdapter } = await import('./platformAdapters.js')
@@ -91,7 +96,7 @@ describe('handlePublishError', () => {
   })
 
   it('does not increment retry_count on 400 error', async () => {
-    const { handlePublishError, PlatformApiError } = await import('./scheduler.js')
+    const { handlePublishError } = await import('./scheduler.js')
     const { updatePostStatus } = await import('./db.js')
 
     const post = makePost({ retry_count: 0 })
@@ -112,7 +117,7 @@ describe('handlePublishError', () => {
   })
 
   it('retries up to 3 times on 5xx errors and marks failed after exhaustion', async () => {
-    const { handlePublishError, PlatformApiError } = await import('./scheduler.js')
+    const { handlePublishError } = await import('./scheduler.js')
     const { updatePostStatus } = await import('./db.js')
     const { publishEvent } = await import('./messageBus.js')
 
@@ -131,23 +136,47 @@ describe('handlePublishError', () => {
     const channel = makeChannel()
     const error = new PlatformApiError(500, 'Server error')
 
-    // Use fake timers to skip backoff delays
-    vi.useFakeTimers()
-    const promise = handlePublishError(post, channel, error, failingAdapter as never, tokens)
-    // Advance timers to skip the 120s delay
-    await vi.runAllTimersAsync()
-    await promise
-    vi.useRealTimers()
+    await handlePublishError(post, channel, error, failingAdapter as never, tokens)
 
     // After retry_count reaches MAX_RETRIES (3), should be marked failed
     const calls = (updatePostStatus as ReturnType<typeof vi.fn>).mock.calls
     const failedCall = calls.find((c: unknown[]) => c[1] === 'failed')
     expect(failedCall).toBeTruthy()
     expect(publishEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'post.failed' }))
-  }, 10_000)
+  })
+
+  it('persists a durable retry (next_retry_at) on a retryable 5xx', async () => {
+    const { handlePublishError, RETRY_DELAYS_MS } = await import('./scheduler.js')
+    const { updatePostStatus } = await import('./db.js')
+
+    const adapter = {
+      publishPost: vi.fn(),
+      refreshToken: vi.fn(),
+      revokeToken: vi.fn(),
+      getMetrics: vi.fn(),
+    }
+    const tokens = { access_token: 'a', refresh_token: 'r', expires_at: Date.now() + 3600_000 }
+    const post = makePost({ retry_count: 0 })
+    const before = Date.now()
+
+    await handlePublishError(
+      post,
+      makeChannel(),
+      new PlatformApiError(500, 'Server error'),
+      adapter as never,
+      tokens,
+    )
+
+    const calls = (updatePostStatus as ReturnType<typeof vi.fn>).mock.calls
+    const retryCall = calls.find((c: unknown[]) => c[1] === 'scheduled')
+    expect(retryCall).toBeTruthy()
+    const extra = retryCall?.[2] as { retry_count: number; next_retry_at: Date }
+    expect(extra.retry_count).toBe(1)
+    expect(extra.next_retry_at.getTime()).toBeGreaterThanOrEqual(before + RETRY_DELAYS_MS[0])
+  })
 
   it('marks channel as token_expired and cancels posts when token refresh fails on 401', async () => {
-    const { handlePublishError, PlatformApiError } = await import('./scheduler.js')
+    const { handlePublishError } = await import('./scheduler.js')
     const { updateChannelStatus, cancelPostsByChannel } = await import('./db.js')
     const { publishEvent } = await import('./messageBus.js')
 
@@ -177,11 +206,9 @@ describe('handlePublishError', () => {
 
 describe('Property 12: Retry exhaustion leads to failed status', () => {
   it('post is marked failed with retry_count == 3 after all retries exhausted', async () => {
-    const { handlePublishError, PlatformApiError } = await import('./scheduler.js')
+    const { handlePublishError } = await import('./scheduler.js')
     const { updatePostStatus } = await import('./db.js')
     const { publishEvent } = await import('./messageBus.js')
-
-    vi.useFakeTimers()
 
     await fc.assert(
       fc.asyncProperty(
@@ -208,7 +235,6 @@ describe('Property 12: Retry exhaustion leads to failed status', () => {
           const error = new PlatformApiError(500, errorMessage)
 
           const promise = handlePublishError(post, channel, error, failingAdapter as never, tokens)
-          await vi.runAllTimersAsync()
           await promise
 
           const calls = (updatePostStatus as ReturnType<typeof vi.fn>).mock.calls
@@ -228,8 +254,6 @@ describe('Property 12: Retry exhaustion leads to failed status', () => {
       ),
       { numRuns: 20 }
     )
-
-    vi.useRealTimers()
   }, 30_000)
 })
 
@@ -239,8 +263,6 @@ describe('Property 12: Retry exhaustion leads to failed status', () => {
 
 describe('Property 13: Successful publish records metadata', () => {
   it('published_at and platform_post_id are non-null after successful publish', async () => {
-    const { updatePostStatus } = await import('./db.js')
-    const { publishEvent } = await import('./messageBus.js')
     const { getChannelById } = await import('./db.js')
 
     await fc.assert(
@@ -286,7 +308,7 @@ describe('Property 13: Successful publish records metadata', () => {
 
 describe('Scheduler dispatch timing (Req 4.3)', () => {
   it('dispatches a post within 60 seconds of scheduled_at', async () => {
-    const { getScheduledPostsDue, updatePostStatus, getChannelById } = await import('./db.js')
+    const { claimScheduledPostsDue, getChannelById } = await import('./db.js')
     const { publishEvent } = await import('./messageBus.js')
 
     vi.clearAllMocks()
@@ -297,7 +319,7 @@ describe('Scheduler dispatch timing (Req 4.3)', () => {
     const post = makePost({ id: 'dispatch-test-post', scheduled_at: scheduledAt })
     const channel = makeChannel()
 
-    ;(getScheduledPostsDue as ReturnType<typeof vi.fn>).mockResolvedValue([post])
+    ;(claimScheduledPostsDue as ReturnType<typeof vi.fn>).mockResolvedValue([post])
     ;(getChannelById as ReturnType<typeof vi.fn>).mockResolvedValue(channel)
 
     // Import the scheduler and run a single tick manually
@@ -311,87 +333,98 @@ describe('Scheduler dispatch timing (Req 4.3)', () => {
 
     vi.useRealTimers()
 
-    // Verify the post was picked up and dispatched
-    expect(getScheduledPostsDue).toHaveBeenCalled()
-    // The cutoff passed to getScheduledPostsDue should be ~60s ahead of now
-    const cutoffArg = (getScheduledPostsDue as ReturnType<typeof vi.fn>).mock.calls[0][0] as Date
+    // Verify the post was claimed and dispatched
+    expect(claimScheduledPostsDue).toHaveBeenCalled()
+    // The cutoff passed to claimScheduledPostsDue should be ~60s ahead of now
+    const cutoffArg = (claimScheduledPostsDue as ReturnType<typeof vi.fn>).mock.calls[0][0] as Date
     const cutoffDelta = cutoffArg.getTime() - now
     expect(cutoffDelta).toBeGreaterThanOrEqual(55_000) // at least 55s lookahead
     expect(cutoffDelta).toBeLessThanOrEqual(75_000)    // at most 75s lookahead
 
-    // Post should have been marked as publishing
-    expect(updatePostStatus).toHaveBeenCalledWith('dispatch-test-post', 'publishing')
     // post.published event should have been emitted
     expect(publishEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'post.published' }))
   }, 15_000)
 })
 
 // ─── Retry backoff delays ──────────────────────────────────────────────────────
-// Verify the RETRY_DELAYS_MS array is [30s, 60s, 120s] by testing the scheduler
-// source directly rather than intercepting setTimeout (which is fragile).
+// Verify the RETRY_DELAYS_MS array is [30s, 60s, 120s] by importing the
+// exported constant directly rather than intercepting console output (fragile,
+// because the scheduler logs via pino, not console.log).
 
 describe('Retry backoff delays (Req 4.4)', () => {
   it('RETRY_DELAYS_MS array is [30000, 60000, 120000]', async () => {
-    // The scheduler module exports the retry delay constants indirectly through
-    // its behavior. We verify the delays by checking the log output pattern.
-    // The scheduler logs "retry N/3 in Xms" — we capture that.
-    const consoleLogs: string[] = []
-    const originalLog = console.log
-    console.log = (...args: unknown[]) => {
-      consoleLogs.push(args.join(' '))
-      originalLog(...args)
-    }
+    const { RETRY_DELAYS_MS } = await import('./scheduler.js')
+    expect(RETRY_DELAYS_MS).toEqual([30000, 60000, 120000])
+  })
+})
 
-    const { handlePublishError, PlatformApiError } = await import('./scheduler.js')
+// ─── Auto-reschedule from targeting.ready ────────────────────────────────────
 
-    vi.useFakeTimers()
+describe('handleTargetingReady (auto-reschedule)', () => {
+  const event = (slots: Array<{ scheduledAt: string; predictedEngagementScore: number }>) => ({
+    eventId: 'evt-1',
+    occurredAt: new Date().toISOString(),
+    type: 'targeting.ready' as const,
+    payload: {
+      assetId: 'asset-1',
+      postId: 'post-1',
+      hashtags: [],
+      timingSlots: slots.map((s, i) => ({ ...s, rank: i + 1, data_source: 'platform_benchmarks' as const })),
+    },
+  })
 
-    const failingAdapter = {
-      publishPost: vi.fn().mockRejectedValue(new PlatformApiError(500, 'Server error')),
-      refreshToken: vi.fn(),
-      revokeToken: vi.fn(),
-      getMetrics: vi.fn(),
-    }
-
-    const tokens = { access_token: 'a', refresh_token: 'r', expires_at: Date.now() + 3600_000 }
-
-    // Test retry 1 (retry_count=0 → newRetryCount=1 → delay index 0 → 30s)
-    consoleLogs.length = 0
+  beforeEach(() => {
     vi.clearAllMocks()
-    const post1 = makePost({ id: 'p1', retry_count: 0 })
-    const channel = makeChannel()
-    const error = new PlatformApiError(500, 'Server error')
-    const p1 = handlePublishError(post1, channel, error, failingAdapter as never, tokens)
-    await vi.runAllTimersAsync()
-    await p1
+  })
 
-    const retry1Log = consoleLogs.find((l) => l.includes('retry 1/3'))
-    expect(retry1Log).toContain('30000ms')
+  it('moves a scheduled post to the highest-scoring slot', async () => {
+    const { handleTargetingReady } = await import('./scheduler.js')
+    const { getPostById, updatePostScheduledAt } = await import('./db.js')
+    vi.mocked(getPostById).mockResolvedValue(makePost({ status: 'scheduled' }))
 
-    // Test retry 2 (retry_count=1 → newRetryCount=2 → delay index 1 → 60s)
-    consoleLogs.length = 0
-    vi.clearAllMocks()
-    const post2 = makePost({ id: 'p2', retry_count: 1 })
-    const p2 = handlePublishError(post2, channel, error, failingAdapter as never, tokens)
-    await vi.runAllTimersAsync()
-    await p2
+    const best = '2030-01-02T09:00:00.000Z'
+    await handleTargetingReady(
+      event([
+        { scheduledAt: '2030-01-01T09:00:00.000Z', predictedEngagementScore: 55 },
+        { scheduledAt: best, predictedEngagementScore: 92 },
+        { scheduledAt: '2030-01-03T09:00:00.000Z', predictedEngagementScore: 70 },
+      ]),
+    )
 
-    const retry2Log = consoleLogs.find((l) => l.includes('retry 2/3'))
-    expect(retry2Log).toContain('60000ms')
+    expect(updatePostScheduledAt).toHaveBeenCalledWith('post-1', new Date(best))
+  })
 
-    // Test retry 3 (retry_count=2 → newRetryCount=3 → exhausted, no delay log)
-    consoleLogs.length = 0
-    vi.clearAllMocks()
-    const post3 = makePost({ id: 'p3', retry_count: 2 })
-    const p3 = handlePublishError(post3, channel, error, failingAdapter as never, tokens)
-    await vi.runAllTimersAsync()
-    await p3
+  it('does not touch published posts', async () => {
+    const { handleTargetingReady } = await import('./scheduler.js')
+    const { getPostById, updatePostScheduledAt } = await import('./db.js')
+    vi.mocked(getPostById).mockResolvedValue(makePost({ status: 'published' }))
 
-    // At retry_count=2, newRetryCount=3 >= MAX_RETRIES, so it fails immediately
-    const failLog = consoleLogs.find((l) => l.includes('failed after 3 retries'))
-    expect(failLog).toBeTruthy()
+    await handleTargetingReady(
+      event([{ scheduledAt: '2030-01-01T09:00:00.000Z', predictedEngagementScore: 80 }]),
+    )
 
-    vi.useRealTimers()
-    console.log = originalLog
-  }, 15_000)
+    expect(updatePostScheduledAt).not.toHaveBeenCalled()
+  })
+
+  it('ignores events without timing slots', async () => {
+    const { handleTargetingReady } = await import('./scheduler.js')
+    const { getPostById, updatePostScheduledAt } = await import('./db.js')
+
+    await handleTargetingReady(event([]))
+
+    expect(getPostById).not.toHaveBeenCalled()
+    expect(updatePostScheduledAt).not.toHaveBeenCalled()
+  })
+
+  it('ignores invalid slot dates', async () => {
+    const { handleTargetingReady } = await import('./scheduler.js')
+    const { getPostById, updatePostScheduledAt } = await import('./db.js')
+    vi.mocked(getPostById).mockResolvedValue(makePost({ status: 'draft' }))
+
+    await handleTargetingReady(
+      event([{ scheduledAt: 'not-a-date', predictedEngagementScore: 80 }]),
+    )
+
+    expect(updatePostScheduledAt).not.toHaveBeenCalled()
+  })
 })

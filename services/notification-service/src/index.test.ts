@@ -15,6 +15,15 @@ vi.mock('./db.js', () => ({
   insertNotification: vi.fn(async (n) => ({ ...n, read: false, created_at: new Date() })),
   getNotificationsByCreator: vi.fn(async () => []),
   markNotificationRead: vi.fn(async () => {}),
+  markAllNotificationsRead: vi.fn(async () => 0),
+  getNotificationPreferences: vi.fn(async (creatorId: string) => ({
+    creator_id: creatorId,
+    in_app: true,
+    push: true,
+    email: true,
+    muted_types: [],
+  })),
+  upsertNotificationPreferences: vi.fn(async (p) => p),
 }))
 
 vi.mock('./websocket.js', () => ({

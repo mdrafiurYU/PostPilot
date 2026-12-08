@@ -11,7 +11,7 @@ import type {
   AssetQualityShortfallEvent,
   ChannelTokenExpiredEvent,
 } from '@postpilot/events'
-import { insertNotification, type NotificationType, type NotificationChannel } from './db.js'
+import { insertNotification, type NotificationType, type NotificationChannel, getNotificationPreferences } from './db.js'
 import { broadcastInApp } from './websocket.js'
 import { sendPushNotification } from './pushProvider.js'
 import { sendEmail, getCreatorEmail } from './emailProvider.js'
@@ -26,7 +26,12 @@ async function deliver(
   body: string,
   metadata: Record<string, unknown>,
 ): Promise<void> {
+  // Respect the creator's delivery preferences.
+  const prefs = await getNotificationPreferences(creatorId)
+  if (prefs.muted_types.includes(type)) return
+
   for (const channel of channels) {
+    if (!prefs[channel]) continue
     const notification = await insertNotification({
       id: crypto.randomUUID(),
       creator_id: creatorId,
@@ -65,15 +70,21 @@ async function deliver(
 
 /**
  * asset.adapted — all platform adaptations are ready (Requirement 1.7)
- * Delivery: in-app + push
+ * Delivery: in-app
  */
-export async function handleAssetAdapted(event: AssetAdaptedEvent): Promise<void> {
+export async function handleAssetAdapted(
+  event: AssetAdaptedEvent,
+  creatorId: string,
+): Promise<void> {
   const { assetId } = event.payload
-  // creatorId is not on AssetAdaptedEvent payload; look it up via metadata if needed.
-  // For now we log and skip DB write since creatorId is unavailable on this event.
-  // In production, enrich via Asset Service lookup.
-  logger.info(`[notificationRouter] asset.adapted for asset ${assetId} — notify creator`)
-  // TODO: resolve creatorId from assetId via Asset Service or DB lookup, then call deliver()
+  await deliver(
+    creatorId,
+    'asset_ready',
+    ['in_app'],
+    'Asset ready',
+    'Your asset has been adapted for all connected platforms.',
+    { assetId },
+  )
 }
 
 /**

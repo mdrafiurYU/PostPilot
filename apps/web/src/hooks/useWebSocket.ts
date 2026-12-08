@@ -11,7 +11,11 @@ const getWsBaseUrl = (): string => {
   return apiUrl.replace(/^http/, 'ws')
 }
 
-export function useWebSocket(path: string, onMessage: (msg: unknown) => void): WsStatus {
+export function useWebSocket(
+  path: string,
+  onMessage: (msg: unknown) => void,
+  token?: string
+): WsStatus {
   const onMessageRef = useRef(onMessage)
   // Keep callback ref current without re-triggering the effect
   onMessageRef.current = onMessage
@@ -25,7 +29,8 @@ export function useWebSocket(path: string, onMessage: (msg: unknown) => void): W
     function connect() {
       if (destroyed) return
 
-      const url = `${getWsBaseUrl()}${path}`
+      const query = token ? `?token=${encodeURIComponent(token)}` : ''
+      const url = `${getWsBaseUrl()}${path}${query}`
       useNotificationStore.getState().setWsStatus('connecting')
 
       ws = new WebSocket(url)
@@ -73,7 +78,7 @@ export function useWebSocket(path: string, onMessage: (msg: unknown) => void): W
         ws.close()
       }
     }
-  }, [path]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [path, token])
 
   return useNotificationStore((state) => state.wsStatus)
 }

@@ -1,5 +1,5 @@
 // Notification Service message bus
-// Consumes: post.published, post.failed, asset.quality_shortfall, asset.adapted
+// Consumes: post.published, post.failed, asset.quality_shortfall, asset.adapted, channel.token_expired
 // Produces: (none — delivers notifications to users)
 
 import {
@@ -52,6 +52,7 @@ export async function startConsuming(): Promise<void> {
       TOPICS.POST_FAILED,
       TOPICS.ASSET_QUALITY_SHORTFALL,
       TOPICS.ASSET_ADAPTED,
+      TOPICS.CHANNEL_TOKEN_EXPIRED,
     ],
     idempotencyStore: new RedisIdempotencyStore(redisUrl),
   })

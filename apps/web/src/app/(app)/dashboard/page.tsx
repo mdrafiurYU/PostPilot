@@ -11,6 +11,12 @@ interface SummaryCard {
 
 const CARDS: SummaryCard[] = [
   {
+    title: 'Compose',
+    description: 'Create a post or a batch, pick a channel, and schedule it for any platform.',
+    href: '/compose',
+    icon: '✍️',
+  },
+  {
     title: 'Assets',
     description: 'Upload and manage your media files. Track processing status and view platform adaptations.',
     href: '/assets',
@@ -61,7 +67,7 @@ export default function DashboardPage() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-2">
         {isLoading
-          ? Array.from({ length: 4 }).map((_, i) => <SkeletonCard key={i} />)
+          ? Array.from({ length: CARDS.length }).map((_, i) => <SkeletonCard key={i} />)
           : CARDS.map((card) => (
               <Link
                 key={card.href}

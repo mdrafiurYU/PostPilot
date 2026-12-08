@@ -2,14 +2,24 @@
 // Also handles retry logic with exponential backoff.
 
 import type { Post, Channel } from '@postpilot/types'
+import type { TargetingReadyEvent } from '@postpilot/events'
 import {
-  getScheduledPostsDue,
+  claimScheduledPostsDue,
+  requeueStalePublishing,
+  getPostById,
   updatePostStatus,
+  updatePostScheduledAt,
   getChannelById,
   updateChannelStatus,
   cancelPostsByChannel,
+  incrementChannelPostCount,
 } from './db.js'
-import { getPlatformAdapter, type PlatformAdapter, type OAuthTokens } from './platformAdapters.js'
+import {
+  getPlatformAdapter,
+  type PlatformAdapter,
+  type OAuthTokens,
+  PlatformApiError,
+} from './platformAdapters.js'
 import { getTokens } from './vault.js'
 import { publishEvent } from './messageBus.js'
 import { broadcastBatchStatusUpdate } from './batchBroadcast.js'
@@ -17,23 +27,9 @@ import { createLogger } from '@postpilot/logger'
 
 const logger = createLogger('publishing-service')
 
-// ─── PlatformApiError ──────────────────────────────────────────────────────
-
-export class PlatformApiError extends Error {
-  statusCode: number
-  retryAfterSeconds?: number
-
-  constructor(statusCode: number, message: string, retryAfterSeconds?: number) {
-    super(message)
-    this.name = 'PlatformApiError'
-    this.statusCode = statusCode
-    this.retryAfterSeconds = retryAfterSeconds
-  }
-}
-
 // ─── Retry delays (ms) ─────────────────────────────────────────────────────
 
-const RETRY_DELAYS_MS = [30_000, 60_000, 120_000]
+export const RETRY_DELAYS_MS = [30_000, 60_000, 120_000]
 const MAX_RETRIES = 3
 
 // ─── Retry / error handling ────────────────────────────────────────────────
@@ -67,35 +63,14 @@ export async function handlePublishError(
   }
 
   if (statusCode === 429) {
-    // Rate limited — back off using Retry-After; do NOT increment retry_count
+    // Rate limited — schedule a durable retry after the Retry-After window.
+    // This is not a failure: retry_count is not incremented.
     const backoffMs = (error.retryAfterSeconds ?? 60) * 1000
-    logger.info(` post ${post.id} rate-limited (429), backing off ${backoffMs}ms`)
-    await new Promise((resolve) => setTimeout(resolve, backoffMs))
-    // Re-attempt publish after backoff (status stays 'publishing')
-    try {
-      const result = await adapter.publishPost(post, channel, tokens)
-      await updatePostStatus(post.id, 'published', {
-        published_at: result.publishedAt,
-        platform_post_id: result.platformPostId,
-      })
-      if (post.batch_id) await broadcastBatchStatusUpdate(post.batch_id, post.id, 'published')
-      await publishEvent({
-        eventId: crypto.randomUUID(),
-        occurredAt: new Date().toISOString(),
-        type: 'post.published',
-        payload: {
-          postId: post.id,
-          channelId: post.channel_id,
-          publishedAt: result.publishedAt.toISOString(),
-          platformPostId: result.platformPostId,
-        },
-      })
-    } catch (retryErr) {
-      // If it fails again after 429 backoff, mark as failed
-      const errMsg = retryErr instanceof Error ? retryErr.message : String(retryErr)
-      await updatePostStatus(post.id, 'failed', { last_error: errMsg })
-      if (post.batch_id) await broadcastBatchStatusUpdate(post.batch_id, post.id, 'failed')
-    }
+    logger.info(` post ${post.id} rate-limited (429), retrying in ${backoffMs}ms`)
+    await updatePostStatus(post.id, 'scheduled', {
+      last_error: error.message,
+      next_retry_at: new Date(Date.now() + backoffMs),
+    })
     return
   }
 
@@ -110,6 +85,7 @@ export async function handlePublishError(
         published_at: result.publishedAt,
         platform_post_id: result.platformPostId,
       })
+      await incrementChannelPostCount(post.channel_id)
       if (post.batch_id) await broadcastBatchStatusUpdate(post.batch_id, post.id, 'published')
       await publishEvent({
         eventId: crypto.randomUUID(),
@@ -141,13 +117,9 @@ export async function handlePublishError(
     return
   }
 
-  // 5xx — retry with exponential backoff
+  // 5xx — schedule a durable retry with exponential backoff
   if (statusCode >= 500) {
     const newRetryCount = post.retry_count + 1
-    await updatePostStatus(post.id, 'publishing', {
-      retry_count: newRetryCount,
-      last_error: error.message,
-    })
 
     if (newRetryCount >= MAX_RETRIES) {
       // Exhausted retries — mark as failed
@@ -171,54 +143,16 @@ export async function handlePublishError(
       return
     }
 
-    // Schedule retry after backoff delay
+    // Persist the retry so it survives a process restart; the scheduler
+    // re-claims the post once next_retry_at has passed.
     const delayMs =
       RETRY_DELAYS_MS[newRetryCount - 1] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1]
-    logger.info(` post ${post.id} retry ${newRetryCount}/${MAX_RETRIES} in ${delayMs}ms`)
-    await new Promise((resolve) => setTimeout(resolve, delayMs))
-
-    // Re-attempt
-    try {
-      const result = await adapter.publishPost(
-        { ...post, retry_count: newRetryCount },
-        channel,
-        tokens,
-      )
-      await updatePostStatus(post.id, 'published', {
-        published_at: result.publishedAt,
-        platform_post_id: result.platformPostId,
-        retry_count: newRetryCount,
-      })
-      if (post.batch_id) await broadcastBatchStatusUpdate(post.batch_id, post.id, 'published')
-      await publishEvent({
-        eventId: crypto.randomUUID(),
-        occurredAt: new Date().toISOString(),
-        type: 'post.published',
-        payload: {
-          postId: post.id,
-          channelId: post.channel_id,
-          publishedAt: result.publishedAt.toISOString(),
-          platformPostId: result.platformPostId,
-        },
-      })
-    } catch (retryErr) {
-      if (retryErr instanceof PlatformApiError) {
-        await handlePublishError(
-          { ...post, retry_count: newRetryCount },
-          channel,
-          retryErr,
-          adapter,
-          tokens,
-        )
-      } else {
-        const errMsg = retryErr instanceof Error ? retryErr.message : String(retryErr)
-        await updatePostStatus(post.id, 'failed', {
-          retry_count: newRetryCount,
-          last_error: errMsg,
-        })
-        if (post.batch_id) await broadcastBatchStatusUpdate(post.batch_id, post.id, 'failed')
-      }
-    }
+    await updatePostStatus(post.id, 'scheduled', {
+      retry_count: newRetryCount,
+      last_error: error.message,
+      next_retry_at: new Date(Date.now() + delayMs),
+    })
+    logger.info(` post ${post.id} will retry ${newRetryCount}/${MAX_RETRIES} in ${delayMs}ms`)
     return
   }
 
@@ -230,8 +164,8 @@ export async function handlePublishError(
 // ─── Dispatch a single post ────────────────────────────────────────────────
 
 async function dispatchPost(post: Post): Promise<void> {
-  // Mark as publishing before dispatch
-  await updatePostStatus(post.id, 'publishing')
+  // The post was already atomically claimed (status = 'publishing') by
+  // claimScheduledPostsDue; just broadcast the transition for batch clients.
   if (post.batch_id) await broadcastBatchStatusUpdate(post.batch_id, post.id, 'publishing')
 
   const channel = await getChannelById(post.channel_id)
@@ -255,6 +189,7 @@ async function dispatchPost(post: Post): Promise<void> {
       published_at: result.publishedAt,
       platform_post_id: result.platformPostId,
     })
+    await incrementChannelPostCount(post.channel_id)
     if (post.batch_id) await broadcastBatchStatusUpdate(post.batch_id, post.id, 'published')
     await publishEvent({
       eventId: crypto.randomUUID(),
@@ -283,24 +218,78 @@ async function dispatchPost(post: Post): Promise<void> {
   }
 }
 
+// ─── Auto-reschedule from targeting recommendations ────────────────────────
+
+/**
+ * Consumes `targeting.ready` events: when the targeting engine recommends
+ * time slots for a post, move a draft/scheduled post to the highest-scoring
+ * slot. Published, cancelled or failed posts are left untouched.
+ */
+export async function handleTargetingReady(event: TargetingReadyEvent): Promise<void> {
+  const { postId, timingSlots } = event.payload
+  if (!timingSlots || timingSlots.length === 0) return
+
+  const post = await getPostById(postId)
+  if (!post) {
+    logger.info(`[publishing-service] auto-reschedule: post ${postId} not found`)
+    return
+  }
+  if (post.status !== 'draft' && post.status !== 'scheduled') {
+    logger.info(
+      `[publishing-service] auto-reschedule: skipping post ${postId} with status ${post.status}`,
+    )
+    return
+  }
+
+  const best = timingSlots.reduce((a, b) =>
+    b.predictedEngagementScore > a.predictedEngagementScore ? b : a,
+  )
+  const scheduledAt = new Date(best.scheduledAt)
+  if (isNaN(scheduledAt.getTime())) {
+    logger.info(`[publishing-service] auto-reschedule: invalid slot for post ${postId}`)
+    return
+  }
+
+  await updatePostScheduledAt(postId, scheduledAt)
+  logger.info(
+    `[publishing-service] auto-rescheduled post ${postId} to ${scheduledAt.toISOString()} ` +
+      `(predicted score ${best.predictedEngagementScore})`,
+  )
+}
+
 // ─── Scheduler loop ────────────────────────────────────────────────────────
 
 const POLL_INTERVAL_MS = 10_000 // 10 seconds
 const LOOKAHEAD_MS = 60_000 // 60 seconds
+const MAX_CONCURRENT_DISPATCH = 25
 
 export function startSchedulerLoop(): void {
   logger.info('[publishing-service] scheduler loop started')
 
+  // Crash recovery: posts stuck in 'publishing' by a dead replica are
+  // requeued once at startup (age-gated to avoid touching live dispatches).
+  requeueStalePublishing()
+    .then((count) => {
+      if (count > 0) logger.info(` requeued ${count} stale publishing post(s)`)
+    })
+    .catch((err) => {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[publishing-service] failed to requeue stale posts',
+      )
+    })
+
   const tick = async () => {
     try {
       const cutoff = new Date(Date.now() + LOOKAHEAD_MS)
-      const duePosts = await getScheduledPostsDue(cutoff)
+      // Claim atomically so concurrent replicas never double-publish.
+      const duePosts = await claimScheduledPostsDue(cutoff, MAX_CONCURRENT_DISPATCH)
 
       if (duePosts.length > 0) {
         logger.info(` dispatching ${duePosts.length} due post(s)`)
       }
 
-      // Dispatch all due posts concurrently
+      // Dispatch all claimed posts concurrently
       await Promise.allSettled(duePosts.map(dispatchPost))
     } catch (err) {
       logger.error(

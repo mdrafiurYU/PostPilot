@@ -15,24 +15,24 @@ export async function getHashtags(
   postId: string,
   platform: Platform
 ): Promise<HashtagSuggestion[]> {
-  const res = await apiClient.get<HashtagSuggestion[]>('/targeting/hashtags', {
+  const res = await apiClient.get<{ hashtags: HashtagSuggestion[] }>('/targeting/hashtags', {
     params: { post_id: postId, platform },
   })
-  return res.data
+  return res.data.hashtags
 }
 
 export async function getTiming(channelId: string): Promise<TimingSlot[]> {
-  const res = await apiClient.get<TimingSlot[]>('/targeting/timing', {
+  const res = await apiClient.get<{ timing: TimingSlot[] }>('/targeting/timing', {
     params: { channel_id: channelId },
   })
-  return res.data
+  return res.data.timing
 }
 
 export async function getTrends(platform: Platform, category: string): Promise<TrendItem[]> {
-  const res = await apiClient.get<TrendItem[]>('/targeting/trends', {
+  const res = await apiClient.get<{ trends: TrendItem[] }>('/targeting/trends', {
     params: { platform, category },
   })
-  return res.data
+  return res.data.trends
 }
 
 export async function getPrediction(

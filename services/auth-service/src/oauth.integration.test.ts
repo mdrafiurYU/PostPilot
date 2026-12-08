@@ -18,6 +18,7 @@ vi.mock('./db.js', () => ({
     return channel
   }),
   getChannelById: vi.fn(async (id: string) => channelStore.get(id) ?? null),
+  getChannelsByCreator: vi.fn(async () => []),
   getChannelsByCreatorAndPlatform: vi.fn(async () => []),
   updateChannelStatus: vi.fn(async (id: string, status: Channel['status']) => {
     const ch = channelStore.get(id)
@@ -30,6 +31,20 @@ vi.mock('./db.js', () => ({
   getChannelsExpiringBefore: vi.fn(async () => []),
   cancelPostsByChannel: vi.fn(async () => undefined),
   suspendPostsByChannel: vi.fn(async () => undefined),
+  // Account management functions (not exercised by OAuth tests, but imported
+  // by the app module and therefore required on the mock).
+  getUserById: vi.fn(async () => null),
+  updateUserProfile: vi.fn(async () => null),
+  updateUserEmail: vi.fn(async () => null),
+  deleteUser: vi.fn(async () => false),
+  updateUserPassword: vi.fn(async () => undefined),
+  markEmailVerified: vi.fn(async () => undefined),
+  insertEmailVerificationToken: vi.fn(async () => undefined),
+  consumeEmailVerificationToken: vi.fn(async () => null),
+  deleteEmailVerificationTokens: vi.fn(async () => undefined),
+  insertPasswordResetToken: vi.fn(async () => undefined),
+  consumePasswordResetToken: vi.fn(async () => null),
+  deletePasswordResetTokens: vi.fn(async () => undefined),
 }))
 
 // ─── Mock: vault ──────────────────────────────────────────────────────────────
@@ -249,8 +264,12 @@ describe('OAuth 2.0 integration — callback / token exchange (Req 6.1, 6.2)', (
         `/auth/${platform}/callback?code=mock_code_${platform}&state=${state}`
       )
 
-      expect(callbackRes.status).toBe(200)
-      const channel = (callbackRes.body as { channel: Channel }).channel
+      expect(callbackRes.status).toBe(302)
+      const location = new URL(callbackRes.headers.location as string)
+      expect(location.pathname).toBe(`/auth/${platform}/callback`)
+      expect(location.searchParams.get('connected')).toBe('1')
+
+      const channel = Array.from(channelStore.values())[0]
       expect(channel).toBeDefined()
       expect(channel.platform).toBe(platform)
       expect(channel.creator_id).toBe('creator-test-1')
@@ -270,8 +289,8 @@ describe('OAuth 2.0 integration — callback / token exchange (Req 6.1, 6.2)', (
         `/auth/${platform}/callback?code=mock_code_${platform}&state=${state}`
       )
 
-      expect(callbackRes.status).toBe(200)
-      const channel = (callbackRes.body as { channel: Record<string, unknown> }).channel
+      expect(callbackRes.status).toBe(302)
+      const channel = Array.from(channelStore.values())[0] as unknown as Record<string, unknown>
 
       // Must have token_vault_key (a vault reference, not the token itself)
       expect(channel.token_vault_key).toBeTruthy()
@@ -298,8 +317,8 @@ describe('OAuth 2.0 integration — callback / token exchange (Req 6.1, 6.2)', (
         `/auth/${platform}/callback?code=mock_code_${platform}&state=${state}`
       )
 
-      expect(callbackRes.status).toBe(200)
-      const channel = (callbackRes.body as { channel: Channel }).channel
+      expect(callbackRes.status).toBe(302)
+      const channel = Array.from(channelStore.values())[0]
 
       // Tokens must be retrievable from vault using the vault key
       const tokens = await getTokens(channel.token_vault_key)
@@ -309,25 +328,27 @@ describe('OAuth 2.0 integration — callback / token exchange (Req 6.1, 6.2)', (
     }
   )
 
-  it('callback returns 400 for invalid/missing state (CSRF check)', async () => {
+  it('callback redirects with an error for invalid/missing state (CSRF check)', async () => {
     const res = await makeRequest(
       server,
       'GET',
       '/auth/tiktok/callback?code=some_code&state=invalid-state-xyz'
     )
 
-    expect(res.status).toBe(400)
-    expect((res.body as { error: string }).error).toMatch(/state/i)
+    expect(res.status).toBe(302)
+    const location = new URL(res.headers.location as string)
+    expect(location.searchParams.get('error')).toMatch(/state/i)
   })
 
-  it('callback returns 400 when code is missing', async () => {
+  it('callback redirects with an error when code is missing', async () => {
     const connectRes = await makeRequest(server, 'GET', '/auth/tiktok/connect?creator_id=creator-test-4')
     const state = new URL(connectRes.headers.location as string).searchParams.get('state')!
 
     const res = await makeRequest(server, 'GET', `/auth/tiktok/callback?state=${state}`)
 
-    expect(res.status).toBe(400)
-    expect((res.body as { error: string }).error).toMatch(/code/i)
+    expect(res.status).toBe(302)
+    const location = new URL(res.headers.location as string)
+    expect(location.searchParams.get('error')).toMatch(/code/i)
   })
 })
 

@@ -1,7 +1,7 @@
 // PostgreSQL client and data access functions for publishing-service
 
 import { Pool } from 'pg'
-import type { Post, PostStatus, Batch, Channel, Platform } from '@postpilot/types'
+import type { Post, PostStatus, Batch, Channel, Platform, Caption } from '@postpilot/types'
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -30,6 +30,7 @@ function rowToPost(row: Record<string, unknown>): Post {
     platform_post_id: row.platform_post_id as string | undefined,
     status: row.status as PostStatus,
     retry_count: Number(row.retry_count),
+    next_retry_at: (row.next_retry_at as Date | null) ?? null,
     last_error: row.last_error as string | undefined,
     created_at: row.created_at as Date,
     updated_at: row.updated_at as Date,
@@ -100,6 +101,29 @@ export async function getPostById(id: string): Promise<Post | null> {
   return rowToPost(result.rows[0])
 }
 
+export async function getPostsByCreator(creatorId: string, status?: PostStatus): Promise<Post[]> {
+  const values: unknown[] = [creatorId]
+  let statusFilter = ''
+  if (status) {
+    values.push(status)
+    statusFilter = ` AND p.status = $${values.length}`
+  }
+
+  const result = await pool.query(
+    `SELECT p.*, row_to_json(c) AS channel
+     FROM posts p
+     LEFT JOIN channels c ON c.id = p.channel_id
+     WHERE p.creator_id = $1${statusFilter}
+     ORDER BY p.scheduled_at DESC`,
+    values,
+  )
+
+  return result.rows.map((row) => ({
+    ...rowToPost(row),
+    channel: row.channel ? rowToChannel(row.channel as Record<string, unknown>) : undefined,
+  }))
+}
+
 export async function updatePostStatus(
   id: string,
   status: PostStatus,
@@ -129,17 +153,82 @@ export async function updatePostStatus(
     fields.push(`scheduled_at = $${idx++}`)
     values.push(extra.scheduled_at)
   }
+  if (extra && 'next_retry_at' in extra) {
+    fields.push(`next_retry_at = $${idx++}`)
+    values.push(extra.next_retry_at ?? null)
+  } else if (status === 'published' || status === 'failed' || status === 'cancelled') {
+    // Terminal states never retry again.
+    fields.push('next_retry_at = NULL')
+  }
 
   values.push(id)
   await pool.query(`UPDATE posts SET ${fields.join(', ')} WHERE id = $${idx}`, values)
 }
 
-export async function getScheduledPostsDue(cutoff: Date): Promise<Post[]> {
+/** Move a post to a new time without changing its status. */
+export async function updatePostScheduledAt(id: string, scheduledAt: Date): Promise<void> {
+  await pool.query('UPDATE posts SET scheduled_at = $1, updated_at = NOW() WHERE id = $2', [
+    scheduledAt,
+    id,
+  ])
+}
+
+/**
+ * Reset a failed post so the scheduler retries it immediately.
+ * Only acts on failed posts (returns null otherwise).
+ */
+export async function retryPost(id: string): Promise<Post | null> {
   const result = await pool.query(
-    "SELECT * FROM posts WHERE scheduled_at <= $1 AND status = 'scheduled'",
-    [cutoff],
+    `UPDATE posts
+     SET status = 'scheduled', retry_count = 0, next_retry_at = NULL,
+         last_error = NULL, scheduled_at = NOW(), updated_at = NOW()
+     WHERE id = $1 AND status = 'failed'
+     RETURNING *`,
+    [id],
+  )
+  if (result.rows.length === 0) return null
+  return rowToPost(result.rows[0])
+}
+
+/**
+ * Atomically claim due posts for dispatch.
+ *
+ * `FOR UPDATE SKIP LOCKED` + the status guard mean concurrent scheduler
+ * replicas can never claim the same post, so a post is published once.
+ * next_retry_at gates retryable failures (durable across restarts).
+ */
+export async function claimScheduledPostsDue(cutoff: Date, limit = 25): Promise<Post[]> {
+  const result = await pool.query(
+    `UPDATE posts
+     SET status = 'publishing', next_retry_at = NULL, updated_at = NOW()
+     WHERE id IN (
+       SELECT id FROM posts
+       WHERE status = 'scheduled'
+         AND scheduled_at <= $1
+         AND (next_retry_at IS NULL OR next_retry_at <= NOW())
+       ORDER BY scheduled_at ASC
+       LIMIT $2
+       FOR UPDATE SKIP LOCKED
+     )
+     RETURNING *`,
+    [cutoff, limit],
   )
   return result.rows.map(rowToPost)
+}
+
+/**
+ * Requeue posts left in 'publishing' by a crashed replica. Called once at
+ * startup; the age threshold avoids touching in-flight dispatches.
+ */
+export async function requeueStalePublishing(olderThanMinutes = 15): Promise<number> {
+  const result = await pool.query(
+    `UPDATE posts
+     SET status = 'scheduled', updated_at = NOW()
+     WHERE status = 'publishing'
+       AND updated_at < NOW() - INTERVAL '1 minute' * $1`,
+    [olderThanMinutes],
+  )
+  return result.rowCount ?? 0
 }
 
 // ─── Batch functions ───────────────────────────────────────────────────────
@@ -173,8 +262,29 @@ export async function updateBatchStatus(id: string, status: Batch['status']): Pr
   await pool.query('UPDATE batches SET status = $1, updated_at = NOW() WHERE id = $2', [status, id])
 }
 
-// ─── Channel functions ─────────────────────────────────────────────────────
+// ─── Caption functions ─────────────────────────────────────────────────────
 
+export async function insertCaption(caption: Caption): Promise<Caption> {
+  const result = await pool.query(
+    `INSERT INTO captions
+      (id, clip_id, asset_id, platform, text, character_count, hashtags, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+     RETURNING *`,
+    [
+      caption.id,
+      caption.clip_id ?? null,
+      caption.asset_id,
+      caption.platform,
+      caption.text,
+      caption.character_count,
+      caption.hashtags,
+      caption.created_at,
+    ],
+  )
+  return result.rows[0] as Caption
+}
+
+// ─── Channel functions ─────────────────────────────────────────────────────
 export async function getChannelById(id: string): Promise<Channel | null> {
   const result = await pool.query('SELECT * FROM channels WHERE id = $1', [id])
   if (result.rows.length === 0) return null
@@ -193,4 +303,23 @@ export async function cancelPostsByChannel(channelId: string): Promise<void> {
     "UPDATE posts SET status = 'cancelled', updated_at = NOW() WHERE channel_id = $1 AND status IN ('draft', 'scheduled')",
     [channelId],
   )
+}
+
+export async function incrementChannelPostCount(channelId: string): Promise<void> {
+  await pool.query(
+    'UPDATE channels SET post_count = post_count + 1, updated_at = NOW() WHERE id = $1',
+    [channelId],
+  )
+}
+
+// ─── Health / shutdown helpers ──────────────────────────────────────────────
+
+/** Readiness probe: verifies the database connection works. */
+export async function pingDatabase(): Promise<void> {
+  await pool.query('SELECT 1')
+}
+
+/** Close the pool during graceful shutdown. */
+export async function closePool(): Promise<void> {
+  await pool.end()
 }

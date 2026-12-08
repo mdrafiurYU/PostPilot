@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bell, WifiOff } from 'lucide-react'
 import Link from 'next/link'
+import { useSession } from 'next-auth/react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNotifications } from '@/hooks/useNotifications'
+import { markAllRead, notificationsKeys } from '@/lib/api/notifications'
 import { useNotificationStore } from '@/store/notificationStore'
 import NotificationItem from './NotificationItem'
 
@@ -20,10 +23,20 @@ function ConnectivityWarning() {
 export default function NotificationCenter() {
   const [open, setOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
+  const { data: session } = useSession()
+  const queryClient = useQueryClient()
 
   const { notifications, isLoading, wsStatus } = useNotifications()
   const unreadCount = useNotificationStore((s) => s.unreadCount)
   const resetUnread = useNotificationStore((s) => s.resetUnread)
+
+  const markAllMutation = useMutation({
+    mutationFn: () => markAllRead(session!.creatorId!),
+    onSuccess: () => {
+      resetUnread()
+      queryClient.invalidateQueries({ queryKey: notificationsKeys.all })
+    },
+  })
 
   // Reset badge when dropdown opens
   useEffect(() => {
@@ -65,8 +78,17 @@ export default function NotificationCenter() {
       {open && (
         <div className="absolute right-0 mt-2 w-80 bg-white border border-gray-200 rounded-lg shadow-lg z-50 overflow-hidden">
           {/* Header */}
-          <div className="px-4 py-3 border-b border-gray-100">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
             <h2 className="text-sm font-semibold text-gray-800">Notifications</h2>
+            {unreadCount > 0 && session?.creatorId && (
+              <button
+                onClick={() => markAllMutation.mutate()}
+                disabled={markAllMutation.isPending}
+                className="text-xs text-indigo-600 hover:underline disabled:opacity-50"
+              >
+                Mark all read
+              </button>
+            )}
           </div>
 
           {/* Connectivity warning */}

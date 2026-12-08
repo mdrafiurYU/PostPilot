@@ -30,8 +30,6 @@ interface CacheEntry {
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000  // 6 hours
 const TREND_COUNT = 10
 
-const PLATFORMS: Platform[] = ['tiktok', 'instagram', 'youtube', 'linkedin', 'facebook']
-
 // Topic pools per platform
 const PLATFORM_TOPICS: Record<Platform, string[]> = {
   tiktok: [

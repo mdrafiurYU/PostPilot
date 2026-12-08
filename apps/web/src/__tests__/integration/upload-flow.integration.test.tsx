@@ -17,9 +17,23 @@ vi.mock('@/lib/api/assets', () => ({
     adaptations: (id: string) => ['assets', id, 'adaptations'],
   },
   createAsset: vi.fn(),
+  confirmAsset: vi.fn(),
   getAssetById: vi.fn(),
   getAssets: vi.fn(),
   getAdaptations: vi.fn(),
+}))
+
+// Mock next-auth session
+vi.mock('next-auth/react', () => ({
+  useSession: vi.fn(() => ({
+    data: {
+      accessToken: 'test-jwt-token',
+      creatorId: 'creator-1',
+      user: { id: 'creator-1', email: 'test@example.com', name: 'Test' },
+      expires: new Date().toISOString(),
+    },
+    status: 'authenticated',
+  })),
 }))
 
 // Mock apiClient
@@ -35,7 +49,7 @@ vi.mock('@/lib/apiClient', () => ({
 }))
 
 import { UploadDropzone } from '@/components/upload/UploadDropzone'
-import { createAsset, getAssetById } from '@/lib/api/assets'
+import { createAsset, confirmAsset, getAssetById } from '@/lib/api/assets'
 import { useAssetPolling } from '@/hooks/useAssetPolling'
 
 // Simple wrapper that shows asset status via polling
@@ -117,16 +131,19 @@ describe('Upload flow integration', () => {
       creator_id: 'creator-1',
       filename: 'video.mp4',
       media_type: 'video' as const,
-      size_bytes: 1024,
+      format: 'mp4' as const,
+      file_size_bytes: 1024,
+      s3_key: 'assets/asset-123/original/video.mp4',
       status: 'uploading' as const,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      created_at: new Date(),
+      updated_at: new Date(),
     }
 
     vi.mocked(createAsset).mockResolvedValue({
       asset: mockAsset,
-      presigned_url: 'https://s3.example.com/upload?sig=abc',
+      uploadUrl: 'https://s3.example.com/upload?sig=abc',
     })
+    vi.mocked(confirmAsset).mockResolvedValue(undefined)
 
     const onProgress = vi.fn()
     const onUploadComplete = vi.fn()
@@ -147,8 +164,8 @@ describe('Upload flow integration', () => {
     await waitFor(() => {
       expect(createAsset).toHaveBeenCalledWith({
         filename: 'video.mp4',
-        media_type: 'video',
-        size_bytes: file.size,
+        file_size_bytes: file.size,
+        creator_id: 'creator-1',
       })
     })
 
@@ -173,6 +190,7 @@ describe('Upload flow integration', () => {
 
     await waitFor(() => {
       expect(onUploadComplete).toHaveBeenCalledWith('asset-123')
+      expect(confirmAsset).toHaveBeenCalledWith('asset-123')
     })
 
     // Progress bar should show 100%
@@ -224,20 +242,24 @@ describe('Upload flow integration', () => {
         creator_id: 'creator-1',
         filename: 'video.mp4',
         media_type: 'video',
-        size_bytes: 1024,
+        format: 'mp4',
+        file_size_bytes: 1024,
+        s3_key: `assets/${assetId}/original/video.mp4`,
         status: 'compressing',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: new Date(),
+        updated_at: new Date(),
       })
       .mockResolvedValueOnce({
         id: assetId,
         creator_id: 'creator-1',
         filename: 'video.mp4',
         media_type: 'video',
-        size_bytes: 1024,
+        format: 'mp4',
+        file_size_bytes: 1024,
+        s3_key: `assets/${assetId}/original/video.mp4`,
         status: 'ready',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: new Date(),
+        updated_at: new Date(),
       })
 
     const qc = makeQueryClient()

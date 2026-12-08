@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
   transcribeAudio,
   generateSubtitleFile,
@@ -151,5 +151,43 @@ describe('uploadSubtitles', () => {
   it('returns an S3 key for vtt format', async () => {
     const key = await uploadSubtitles('content', 'asset-789', 'vtt')
     expect(key).toContain('.vtt')
+  })
+})
+
+describe('transcribeAudio — Groq Whisper integration', () => {
+  const originalKey = process.env.GROQ_API_KEY
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    if (originalKey === undefined) delete process.env.GROQ_API_KEY
+    else process.env.GROQ_API_KEY = originalKey
+  })
+
+  it('uploads downloaded audio buffer as FormData file to Groq Whisper API', async () => {
+    process.env.GROQ_API_KEY = 'test-groq-key'
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          text: 'Real transcribed speech',
+          language: 'en',
+          segments: [{ id: 0, start: 0, end: 2.1, text: ' Real transcribed speech ' }],
+        }),
+        { status: 200 },
+      ),
+    )
+
+    const result = await transcribeAudio('assets/a/video.mp4', 'a')
+    expect(result.text).toBe('Real transcribed speech')
+    expect(result.segments).toEqual([{ start: 0, end: 2.1, text: 'Real transcribed speech' }])
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.groq.com/openai/v1/audio/transcriptions',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { Authorization: 'Bearer test-groq-key' },
+      }),
+    )
+    const body = fetchMock.mock.calls[0][1]?.body as FormData
+    expect(body.get('file')).toBeTruthy()
+    expect(body.get('model')).toBe('whisper-large-v3-turbo')
   })
 })

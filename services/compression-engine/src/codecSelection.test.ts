@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { selectCodec, PLATFORM_CAPABILITIES } from './codecSelection.js'
-import type { PlatformCapabilities, CreatorTier } from './codecSelection.js'
+import type { PlatformCapabilities } from './codecSelection.js'
 
 describe('selectCodec', () => {
   it('selects AV1 when platform supports it and creator is PRO', () => {

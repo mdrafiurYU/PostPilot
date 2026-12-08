@@ -1,39 +1,72 @@
-import { useState, useEffect, useRef } from 'react'
+'use client'
+
+import { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import type { PostStatus } from '@/types'
 
+/**
+ * Subscribes to the publishing-service SSE stream for a batch and returns a
+ * map of post id → latest status. SSE is read via fetch so the JWT can be
+ * sent in the Authorization header (EventSource cannot set headers).
+ */
 export function useBatchStatus(batchId: string): Map<string, PostStatus> {
   const [statusMap, setStatusMap] = useState<Map<string, PostStatus>>(new Map())
-  const wsRef = useRef<WebSocket | null>(null)
   const { data: session } = useSession()
   const token = session?.accessToken
 
   useEffect(() => {
-    // Only connect once batchId changes; token changes don't reconnect
+    if (!batchId || !token) return
+
+    const controller = new AbortController()
     const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000'
-    const wsUrl =
-      baseUrl.replace(/^http/, 'ws') + `/ws/batches/${batchId}${token ? `?token=${token}` : ''}`
 
-    const ws = new WebSocket(wsUrl)
-    wsRef.current = ws
-
-    ws.onmessage = (event) => {
+    async function connect() {
       try {
-        const msg = JSON.parse(event.data) as { post_id: string; status: PostStatus }
-        setStatusMap((prev) => {
-          const next = new Map(prev)
-          next.set(msg.post_id, msg.status)
-          return next
+        const res = await fetch(`${baseUrl}/batches/${batchId}/stream`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
         })
+        if (!res.ok || !res.body) return
+
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        let done = false
+
+        while (!done) {
+          const result = await reader.read()
+          done = result.done
+          if (done || !result.value) break
+          buffer += decoder.decode(result.value, { stream: true })
+
+          const events = buffer.split('\n\n')
+          buffer = events.pop() ?? ''
+
+          for (const event of events) {
+            const dataLine = event
+              .split('\n')
+              .find((line) => line.startsWith('data:'))
+            if (!dataLine) continue
+            try {
+              const msg = JSON.parse(dataLine.slice(5).trim()) as {
+                postId: string
+                status: PostStatus
+              }
+              setStatusMap((prev) => new Map(prev).set(msg.postId, msg.status))
+            } catch {
+              // ignore malformed events
+            }
+          }
+        }
       } catch {
-        // ignore parse errors
+        // aborted or network error — nothing to clean up
       }
     }
 
-    return () => {
-      ws.close()
-    }
-  }, [batchId])
+    connect()
+
+    return () => controller.abort()
+  }, [batchId, token])
 
   return statusMap
 }

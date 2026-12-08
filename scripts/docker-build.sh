@@ -32,9 +32,9 @@ declare -A SERVICES=(
   [targeting-engine]=3006
   [analytics-engine]=3007
   [notification-service]=3008
-  [compression-engine]=3009
-  [transcoder]=3010
-  [repurposing-engine]=3011
+  [compression-engine]=8080
+  [transcoder]=8080
+  [repurposing-engine]=8080
 )
 
 cd "$(dirname "$0")/.."

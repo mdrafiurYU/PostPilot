@@ -41,6 +41,10 @@ services:
       - '3001:3001'
     environment:
       NEXT_PUBLIC_API_URL: http://api-gateway:3000
+      AUTH_SERVICE_URL: http://auth-service:3004
+      JWT_SECRET: postpilot-dev-secret
+      NEXTAUTH_SECRET: postpilot-dev-secret
+      NEXTAUTH_URL: http://localhost:3001
       PORT: 3001
     depends_on:
       - api-gateway
@@ -64,6 +68,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
+      CORS_ORIGIN: http://localhost:3001
       DATABASE_URL: postgres://postpilot:postpilot@postgres:5432/postpilot
       REDIS_URL: redis://redis:6379
       JWT_SECRET: postpilot-dev-secret
@@ -73,6 +78,228 @@ services:
       TARGETING_SERVICE_URL: http://targeting-engine:3006
       ANALYTICS_SERVICE_URL: http://analytics-engine:3007
       NOTIFICATION_SERVICE_URL: http://notification-service:3008
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Asset Service — upload initiation, GCS presigned URLs
+  asset-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE_NAME: asset-service
+        SERVICE_PORT: 3001
+    container_name: postpilot-asset-service
+    ports:
+      - '3001:3001'
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgres://postpilot:postpilot@postgres:5432/postpilot
+      REDIS_URL: redis://redis:6379
+      GCS_BUCKET: postpilot-assets
+      GCS_PUBLIC_URL: http://localhost:3001
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Auth Service — OAuth 2.0 channel management
+  auth-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE_NAME: auth-service
+        SERVICE_PORT: 3004
+    container_name: postpilot-auth-service
+    ports:
+      - '3004:3004'
+    environment:
+      NODE_ENV: production
+      PORT: 3004
+      DATABASE_URL: postgres://postpilot:postpilot@postgres:5432/postpilot
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: postpilot-dev-secret
+      BASE_URL: http://localhost:3004
+      WEB_APP_URL: http://localhost:3001
+      VAULT_PROVIDER: memory
+      GCP_PROJECT_ID: postpilot-dev
+      TIKTOK_CLIENT_ID: ${TIKTOK_CLIENT_ID:-}
+      TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+      INSTAGRAM_CLIENT_ID: ${INSTAGRAM_CLIENT_ID:-}
+      INSTAGRAM_CLIENT_SECRET: ${INSTAGRAM_CLIENT_SECRET:-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID:-}
+      LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET:-}
+      FACEBOOK_CLIENT_ID: ${FACEBOOK_CLIENT_ID:-}
+      FACEBOOK_CLIENT_SECRET: ${FACEBOOK_CLIENT_SECRET:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Publishing Service — post scheduling and platform dispatch
+  publishing-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE_NAME: publishing-service
+        SERVICE_PORT: 3005
+    container_name: postpilot-publishing-service
+    ports:
+      - '3005:3005'
+    environment:
+      NODE_ENV: production
+      PORT: 3005
+      DATABASE_URL: postgres://postpilot:postpilot@postgres:5432/postpilot
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: postpilot-dev-secret
+      VAULT_PROVIDER: memory
+      GCP_PROJECT_ID: postpilot-dev
+      BASE_URL: http://publishing-service:3005
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+
+  # Targeting Engine — hashtags, timing, trends, predictions
+  targeting-engine:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE_NAME: targeting-engine
+        SERVICE_PORT: 3006
+    container_name: postpilot-targeting-engine
+    ports:
+      - '3006:3006'
+    environment:
+      NODE_ENV: production
+      PORT: 3006
+      DATABASE_URL: postgres://postpilot:postpilot@postgres:5432/postpilot
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Analytics Engine — metric ingestion and AI insights
+  analytics-engine:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE_NAME: analytics-engine
+        SERVICE_PORT: 3007
+    container_name: postpilot-analytics-engine
+    ports:
+      - '3007:3007'
+    environment:
+      NODE_ENV: production
+      PORT: 3007
+      DATABASE_URL: postgres://postpilot:postpilot@postgres:5432/postpilot
+      REDIS_URL: redis://redis:6379
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Notification Service — in-app, push, email notifications
+  notification-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE_NAME: notification-service
+        SERVICE_PORT: 3008
+    container_name: postpilot-notification-service
+    ports:
+      - '3008:3008'
+    environment:
+      NODE_ENV: production
+      PORT: 3008
+      DATABASE_URL: postgres://postpilot:postpilot@postgres:5432/postpilot
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Compression Engine — FFmpeg encoding with VMAF scoring (queue consumer)
+  compression-engine:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE_NAME: compression-engine
+        SERVICE_PORT: 8080
+    container_name: postpilot-compression-engine
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      DATABASE_URL: postgres://postpilot:postpilot@postgres:5432/postpilot
+      REDIS_URL: redis://redis:6379
+      GCS_BUCKET: postpilot-assets
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Transcoder — Platform adaptation generation (queue consumer)
+  transcoder:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE_NAME: transcoder
+        SERVICE_PORT: 8080
+    container_name: postpilot-transcoder
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      DATABASE_URL: postgres://postpilot:postpilot@postgres:5432/postpilot
+      REDIS_URL: redis://redis:6379
+      GCS_BUCKET: postpilot-assets
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Repurposing Engine — Clip extraction and caption generation (queue consumer)
+  repurposing-engine:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE_NAME: repurposing-engine
+        SERVICE_PORT: 8080
+    container_name: postpilot-repurposing-engine
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      DATABASE_URL: postgres://postpilot:postpilot@postgres:5432/postpilot
+      REDIS_URL: redis://redis:6379
+      GCS_BUCKET: postpilot-assets
+      GCS_PUBLIC_URL: http://localhost:8080
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy

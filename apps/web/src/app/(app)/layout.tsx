@@ -3,19 +3,20 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { QueryClientProvider } from '@tanstack/react-query'
-import { Menu, X } from 'lucide-react'
-import { queryClient } from '@/lib/queryClient'
+import { Menu, X, LogOut } from 'lucide-react'
+import { signOut, useSession } from 'next-auth/react'
 import ReauthBanner from '@/components/notifications/ReauthBanner'
 import NotificationCenter from '@/components/notifications/NotificationCenter'
 
 const NAV_LINKS = [
   { href: '/dashboard', label: 'Dashboard' },
+  { href: '/compose', label: 'Compose' },
   { href: '/assets', label: 'Assets' },
   { href: '/calendar', label: 'Calendar' },
   { href: '/analytics', label: 'Analytics' },
   { href: '/channels', label: 'Channels' },
   { href: '/notifications', label: 'Notifications' },
+  { href: '/settings', label: 'Settings' },
 ]
 
 function NavLinks({ pathname, onClick }: { pathname: string; onClick?: () => void }) {
@@ -42,10 +43,10 @@ function NavLinks({ pathname, onClick }: { pathname: string; onClick?: () => voi
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const { data: session } = useSession()
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <div className="min-h-screen flex flex-col bg-gray-50">
+    <div className="min-h-screen flex flex-col bg-gray-50">
         {/* Header */}
         <header className="sticky top-0 z-40 flex items-center justify-between h-14 px-4 bg-white border-b border-gray-200">
           {/* Hamburger — visible below lg */}
@@ -62,6 +63,19 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
           <div className="flex items-center gap-2 ml-auto">
             <NotificationCenter />
+            {session?.user?.email && (
+              <span className="hidden sm:block text-sm text-gray-500 max-w-[180px] truncate">
+                {session.user.email}
+              </span>
+            )}
+            <button
+              onClick={() => signOut({ callbackUrl: '/login' })}
+              className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-gray-600 hover:bg-gray-100 transition-colors"
+              aria-label="Sign out"
+            >
+              <LogOut className="w-4 h-4" />
+              <span className="hidden sm:inline">Sign out</span>
+            </button>
           </div>
         </header>
 
@@ -100,6 +114,5 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </div>
-    </QueryClientProvider>
   )
 }

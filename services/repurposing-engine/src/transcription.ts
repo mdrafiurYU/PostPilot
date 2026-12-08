@@ -4,7 +4,7 @@ const logger = createLogger('repurposing-engine')
 // Speech-to-text transcription module for the Repurposing Engine
 // Uses Groq Whisper API (whisper-large-v3-turbo) for audio transcription
 
-import { uploadStringToS3 } from './s3.js'
+import { uploadStringToS3, downloadBufferFromS3 } from './s3.js'
 
 export interface TranscriptionSegment {
   start: number
@@ -52,17 +52,11 @@ export async function transcribeAudio(
     }
   }
 
-  // In production, download the audio from GCS first, then send to Groq Whisper.
-  const bucket = process.env.GCS_BUCKET ?? process.env.S3_BUCKET ?? 'postpilot-assets'
-  const gcsPublicUrl = process.env.GCS_PUBLIC_URL ?? process.env.S3_PUBLIC_URL ?? `https://storage.googleapis.com/${bucket}`
-  const audioUrl = `${gcsPublicUrl}/${assetS3Key}`
-
   logger.info(`[transcription] transcribing asset ${assetId} via Groq Whisper API`)
 
+  const audioBuffer = await downloadBufferFromS3(assetS3Key)
   const formData = new FormData()
-  // In production: fetch the audio bytes from S3 and append as a Blob
-  // const audioBlob = await fetchAudioFromS3(assetS3Key)
-  // formData.append('file', audioBlob, 'audio.mp4')
+  formData.append('file', new Blob([new Uint8Array(audioBuffer)], { type: 'video/mp4' }), 'audio.mp4')
   formData.append('model', 'whisper-large-v3-turbo')
   formData.append('response_format', 'verbose_json')
   formData.append('language', 'en')

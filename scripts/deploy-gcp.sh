@@ -137,16 +137,18 @@ deploy_service() {
 
   case "${SERVICE_NAME}" in
     api-gateway)
-      local ASSET_URL AUTH_URL PUBLISHING_URL TARGETING_URL ANALYTICS_URL NOTIFICATION_URL
+      local ASSET_URL AUTH_URL PUBLISHING_URL TARGETING_URL ANALYTICS_URL NOTIFICATION_URL WEB_URL
       ASSET_URL=$(get_service_url asset-service)
       AUTH_URL=$(get_service_url auth-service)
       PUBLISHING_URL=$(get_service_url publishing-service)
       TARGETING_URL=$(get_service_url targeting-engine)
       ANALYTICS_URL=$(get_service_url analytics-engine)
       NOTIFICATION_URL=$(get_service_url notification-service)
+      WEB_URL=$(get_service_url web)
 
       ENV_ARGS+=(
         "JWT_SECRET=${JWT_SECRET}"
+        "CORS_ORIGIN=${WEB_URL}"
         "ASSET_SERVICE_URL=${ASSET_URL}"
         "AUTH_SERVICE_URL=${AUTH_URL}"
         "PUBLISHING_SERVICE_URL=${PUBLISHING_URL}"
@@ -176,18 +178,29 @@ deploy_service() {
       ;;
 
     auth-service)
+      local AUTH_URL WEB_URL
+      AUTH_URL=$(get_service_url auth-service)
+      WEB_URL=$(get_service_url web)
       ENV_ARGS+=(
         "GCP_PROJECT_ID=${GCP_PROJECT_ID}"
         "VAULT_PROVIDER=gcp"
+        "BASE_URL=${AUTH_URL}"
+        "WEB_APP_URL=${WEB_URL}"
       )
       ;;
 
     web)
-      local API_URL
+      local API_URL AUTH_URL WEB_URL
       API_URL=$(get_service_url api-gateway)
+      AUTH_URL=$(get_service_url auth-service)
+      WEB_URL=$(get_service_url web)
 
       ENV_ARGS=(
         "NEXT_PUBLIC_API_URL=${API_URL}"
+        "AUTH_SERVICE_URL=${AUTH_URL}"
+        "JWT_SECRET=${JWT_SECRET}"
+        "NEXTAUTH_SECRET=${JWT_SECRET}"
+        "NEXTAUTH_URL=${WEB_URL}"
       )
       ;;
   esac

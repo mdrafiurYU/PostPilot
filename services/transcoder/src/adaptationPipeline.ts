@@ -24,7 +24,7 @@ export interface AdaptationResult {
  *
  * Requirements: 1.4
  */
-function buildCropScaleFilter(
+export function buildCropScaleFilter(
   srcWidth: number,
   srcHeight: number,
   targetWidth: number,
@@ -60,7 +60,7 @@ function buildCropScaleFilter(
 /**
  * Build FFmpeg video codec args for the given codec.
  */
-function buildVideoCodecArgs(codec: 'h264' | 'av1'): string[] {
+export function buildVideoCodecArgs(codec: 'h264' | 'av1'): string[] {
   if (codec === 'av1') {
     return ['-c:v', 'libaom-av1', '-cpu-used', '4', '-b:v', '0', '-crf', '30']
   }

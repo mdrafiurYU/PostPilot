@@ -8,9 +8,12 @@ import { randomUUID } from 'crypto'
 import express, { type Express, type Request, type Response } from 'express'
 import type { AssetAdaptedEvent, AssetRepurposedEvent } from '@postpilot/events'
 import type { Clip } from '@postpilot/types'
-import { subscribe, publishEvent, startConsuming } from './messageBus.js'
+import { subscribe, publishEvent, startConsuming, disconnect } from './messageBus.js'
 import { transcribeAudio, generateSubtitleFile, uploadSubtitles } from './transcription.js'
-import { insertClip, updateClipSubtitlesKey, getClipsByAssetId } from './db.js'
+import { insertClip, updateClipSubtitlesKey, getClipsByAssetId, pingDatabase,
+  closePool,
+} from './db.js'
+import { pingRedis, closeHealthRedis } from '@postpilot/queue'
 import {
   detectScenes,
   scoreSegments,
@@ -25,6 +28,29 @@ const MIN_CLIPS = 3
 const MAX_CLIPS = 10
 const MIN_CLIP_DURATION = 15 // seconds
 const MAX_CLIP_DURATION = 90 // seconds
+
+/**
+ * Run `fn` over items with at most `limit` promises in flight.
+ * Results are returned in input order.
+ */
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length)
+  let next = 0
+
+  async function worker(): Promise<void> {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await fn(items[index], index)
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()))
+  return results
+}
 
 async function handleAssetAdapted(event: AssetAdaptedEvent): Promise<void> {
 
@@ -79,27 +105,35 @@ async function handleAssetAdapted(event: AssetAdaptedEvent): Promise<void> {
           `[repurposing-engine] asset ${assetId} is silent and static — no clips extracted`,
         )
       } else {
-        // Extract and persist each selected clip
-        for (let i = 0; i < selected.length; i++) {
-          const candidate = selected[i]
-          const clipS3Key = await extractClip(sourceAdaptation.s3_key, assetId, candidate, i)
+        // Extract and persist each selected clip with bounded concurrency:
+        // FFmpeg is CPU-heavy, so don't run all clips at once.
+        const clipConcurrency = Math.max(
+          1,
+          parseInt(process.env.CLIP_CONCURRENCY ?? '2', 10) || 2,
+        )
+        const savedClips = await mapWithConcurrency(
+          selected,
+          clipConcurrency,
+          async (candidate, i) => {
+            const clipS3Key = await extractClip(sourceAdaptation.s3_key, assetId, candidate, i)
 
-          const clip: Clip = {
-            id: randomUUID(),
-            asset_id: assetId,
-            start_seconds: candidate.startSeconds,
-            end_seconds: candidate.endSeconds,
-            duration_seconds: candidate.endSeconds - candidate.startSeconds,
-            engagement_score: candidate.engagementScore,
-            s3_key: clipS3Key,
-            subtitles_s3_key: subtitlesS3Key,
-            captions: [],
-            created_at: new Date(),
-          }
+            const clip: Clip = {
+              id: randomUUID(),
+              asset_id: assetId,
+              start_seconds: candidate.startSeconds,
+              end_seconds: candidate.endSeconds,
+              duration_seconds: candidate.endSeconds - candidate.startSeconds,
+              engagement_score: candidate.engagementScore,
+              s3_key: clipS3Key,
+              subtitles_s3_key: subtitlesS3Key,
+              captions: [],
+              created_at: new Date(),
+            }
 
-          const saved = await insertClip(clip)
-          persistedClips.push(saved)
-        }
+            return insertClip(clip)
+          },
+        )
+        persistedClips.push(...savedClips)
 
         logger.info(
           `[repurposing-engine] extracted ${persistedClips.length} clip(s) for asset ${assetId}`,
@@ -123,11 +157,16 @@ async function handleAssetAdapted(event: AssetAdaptedEvent): Promise<void> {
     logger.info(`[repurposing-engine] subtitles stored at ${subtitlesS3Key} for asset ${assetId}`)
 
     // 5. Generate captions for each extracted clip (hashtags come from Targeting Engine later)
-    const allCaptions = []
-    for (const clip of persistedClips) {
-      const clipCaptions = await generateCaptionsForClip(clip, [], transcription.text)
-      allCaptions.push(...clipCaptions)
-    }
+    const captionConcurrency = Math.max(
+      1,
+      parseInt(process.env.CAPTION_CONCURRENCY ?? '3', 10) || 3,
+    )
+    const captionLists = await mapWithConcurrency(
+      persistedClips,
+      captionConcurrency,
+      (clip) => generateCaptionsForClip(clip, [], transcription.text),
+    )
+    const allCaptions = captionLists.flat()
 
     logger.info(
       `[repurposing-engine] generated ${allCaptions.length} caption(s) for asset ${assetId}`,
@@ -156,6 +195,18 @@ async function handleAssetAdapted(event: AssetAdaptedEvent): Promise<void> {
 // ─── Cloud Run HTTP Health Server ───────────────────────────────────────────
 const app: Express = express()
 
+// ─── Readiness check ─────────────────────────────────────────────────────
+// Verifies the service can reach its database (Cloud Run readiness probe).
+app.get('/ready', async (_req: Request, res: Response) => {
+  try {
+    await pingDatabase()
+    await pingRedis()
+    res.json({ status: 'ready', service: 'repurposing-engine' })
+  } catch {
+    res.status(503).json({ status: 'not_ready', service: 'repurposing-engine' })
+  }
+})
+
 app.get('/health', (_req: Request, res: Response) => {
   res.json({
     status: 'ok',
@@ -163,11 +214,15 @@ app.get('/health', (_req: Request, res: Response) => {
   })
 })
 
+let httpServer: import('http').Server | undefined
+
 const PORT = Number(process.env.PORT || 8080)
 
-app.listen(PORT, () => {
-  logger.info(`[repurposing-engine] health server listening on port ${PORT}`)
-})
+if (process.env.NODE_ENV !== 'test') {
+  httpServer = app.listen(PORT, () => {
+    logger.info(`[repurposing-engine] health server listening on port ${PORT}`)
+  })
+}
 
 // ─── Worker startup ─────────────────────────────────────────────────────────
 async function startWorker(){
@@ -199,4 +254,41 @@ if(process.env.NODE_ENV !== 'test'){
   startWorker()
 }
 
-export { handleAssetAdapted, app }
+export { handleAssetAdapted, app, startWorker }
+
+// ─── Graceful shutdown ─────────────────────────────────────────────────────
+// Cloud Run sends SIGTERM before killing the instance. Stop accepting
+// requests, release the DB pool, then exit (forced after 10s).
+if (process.env.NODE_ENV !== 'test') {
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info(`[${signal}] received, shutting down`)
+    const forceExit = setTimeout(() => process.exit(1), 10_000)
+    forceExit.unref()
+
+    try {
+      await disconnect()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to drain message bus',
+      )
+    }
+    await closeHealthRedis().catch(() => undefined)
+
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
+    }
+    try {
+      await closePool()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to close resources',
+      )
+    }
+    process.exit(0)
+  }
+
+  process.once('SIGTERM', () => void shutdown('SIGTERM'))
+  process.once('SIGINT', () => void shutdown('SIGINT'))
+}

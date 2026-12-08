@@ -4,7 +4,6 @@
  * Requirements: 8.4
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { waitFor } from '@testing-library/react'
 import axios from 'axios'
 
 // We test the interceptor behavior directly without mocking apiClient,
@@ -32,13 +31,16 @@ function makeAxiosError(status: number) {
 describe('401 handling integration', () => {
   let originalHref: string
 
-  beforeEach(() => {
+  beforeEach(async () => {
     originalHref = window.location.href
     Object.defineProperty(window, 'location', {
       writable: true,
       configurable: true,
       value: { ...window.location, href: originalHref },
     })
+    // Reset the module-level token cache between tests
+    const { clearAccessTokenCache } = await import('@/lib/apiClient')
+    clearAccessTokenCache()
     // Mock getSession to return a valid token
     vi.mocked(getSession).mockResolvedValue({
       accessToken: 'valid-token',

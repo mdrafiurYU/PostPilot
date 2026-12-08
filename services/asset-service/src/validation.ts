@@ -13,7 +13,6 @@ export const MAX_IMAGE_SIZE_BYTES = 500 * 1024 * 1024 // 500 MB
 
 type VideoFormat = 'mp4' | 'mov' | 'webm'
 type ImageFormat = 'jpeg' | 'png' | 'gif'
-type AssetFormat = VideoFormat | ImageFormat
 
 type ValidResult =
   | { valid: true; mediaType: 'video'; format: VideoFormat }

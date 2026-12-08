@@ -2,6 +2,8 @@
 
 import { useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
+import { useSession } from 'next-auth/react'
+import { getAuthConnectUrl } from '@/lib/api/channels'
 import type { Channel } from '@/types'
 
 interface ChannelCardProps {
@@ -42,6 +44,8 @@ function StatusBadge({ status }: { status: Channel['status'] }) {
 
 export default function ChannelCard({ channel, onDisconnect }: ChannelCardProps) {
   const [dialogOpen, setDialogOpen] = useState(false)
+  const { data: session } = useSession()
+  const creatorId = session?.creatorId
 
   function handleConfirmDisconnect() {
     setDialogOpen(false)
@@ -68,7 +72,7 @@ export default function ChannelCard({ channel, onDisconnect }: ChannelCardProps)
             Re-authentication required. Your token has expired.
           </p>
           <a
-            href="/channels"
+            href={creatorId ? getAuthConnectUrl(channel.platform, creatorId) : '/channels'}
             className="shrink-0 text-sm font-semibold text-red-700 underline hover:text-red-900"
           >
             Re-authenticate

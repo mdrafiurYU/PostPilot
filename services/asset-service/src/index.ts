@@ -5,16 +5,23 @@ const logger = createLogger('asset-service')
 
 import express, { Express } from 'express'
 import type { Request, Response } from 'express'
+import type { AssetStatus } from '@postpilot/types'
 import { validateUpload } from './validation.js'
 import {
   insertAsset,
   getAssetById,
+  getAssetsByCreator,
+  countAssetsByCreator,
   updateAssetStatus,
   getAdaptationsByAssetId,
+  getClipsByAssetId,
   softDeleteAsset,
+  pingDatabase,
+  closePool,
 } from './db.js'
-import { generatePresignedUploadUrl, deleteGcsObject } from './gcs.js'
-import { publishEvent } from './messageBus.js'
+import { pingRedis, closeHealthRedis } from '@postpilot/queue'
+import { generatePresignedUploadUrl, deleteGcsObject, generatePresignedDownloadUrl } from './gcs.js'
+import { publishEvent, disconnect } from './messageBus.js'
 
 const app: Express = express()
 app.use(express.json())
@@ -37,6 +44,12 @@ app.post('/assets', async (req: Request, res: Response) => {
     creator_id?: unknown
   }
 
+  // The gateway authenticates the caller and forwards their id; fall back to
+  // the body only for direct/internal calls.
+  const headerCreatorId = req.headers['x-creator-id']
+  const resolvedCreatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : creator_id
+
   if (typeof filename !== 'string' || !filename) {
     return res
       .status(422)
@@ -51,7 +64,7 @@ app.post('/assets', async (req: Request, res: Response) => {
         ],
       })
   }
-  if (typeof creator_id !== 'string' || !creator_id) {
+  if (typeof resolvedCreatorId !== 'string' || !resolvedCreatorId) {
     return res
       .status(422)
       .json({ errors: [{ field: 'creator_id', message: 'creator_id is required' }] })
@@ -71,7 +84,7 @@ app.post('/assets', async (req: Request, res: Response) => {
 
   const asset = await insertAsset({
     id,
-    creator_id,
+    creator_id: resolvedCreatorId,
     filename,
     media_type: validation.mediaType,
     format: validation.format,
@@ -117,6 +130,38 @@ app.post('/assets/:id/confirm', async (req: Request, res: Response) => {
   return res.status(200).json({ success: true })
 })
 
+// GET /assets?creator_id=&limit=&offset=&status=&media_type=&q= — paginated list
+app.get('/assets', async (req: Request, res: Response) => {
+  const { creator_id, limit, offset, status, media_type, q } = req.query as Record<
+    string,
+    string | undefined
+  >
+
+  const headerCreatorId = req.headers['x-creator-id']
+  const resolvedCreatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : creator_id
+
+  if (typeof resolvedCreatorId !== 'string' || !resolvedCreatorId) {
+    return res.status(422).json({ error: 'creator_id is required' })
+  }
+
+  const parsedLimit = limit ? Math.min(Math.max(parseInt(limit, 10) || 100, 1), 200) : 100
+  const parsedOffset = offset ? Math.max(parseInt(offset, 10) || 0, 0) : 0
+
+  const filters = {
+    status: status as AssetStatus | undefined,
+    mediaType: media_type as 'video' | 'image' | undefined,
+    q: q?.trim() || undefined,
+  }
+
+  const [assets, total] = await Promise.all([
+    getAssetsByCreator(resolvedCreatorId, parsedLimit, parsedOffset, filters),
+    countAssetsByCreator(resolvedCreatorId, filters),
+  ])
+
+  return res.status(200).json({ assets, total, limit: parsedLimit, offset: parsedOffset })
+})
+
 // GET /assets/:id — return asset metadata and current status
 app.get('/assets/:id', async (req: Request, res: Response) => {
   const { id } = req.params
@@ -135,7 +180,67 @@ app.get('/assets/:id/adaptations', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Asset not found' })
   }
   const adaptations = await getAdaptationsByAssetId(id)
-  return res.status(200).json({ adaptations })
+
+  // Attach short-lived signed URLs so the web app can play/preview the media.
+  const withUrls = await Promise.all(
+    adaptations.map(async (adaptation) => {
+      if (adaptation.status !== 'ready') return adaptation
+      try {
+        const url = await generatePresignedDownloadUrl(adaptation.s3_key)
+        return { ...adaptation, url }
+      } catch (err) {
+        logger.error(
+          { err: err instanceof Error ? err : new Error(String(err)) },
+          '[asset-service] failed to sign adaptation URL',
+        )
+        return adaptation
+      }
+    }),
+  )
+
+  return res.status(200).json({ adaptations: withUrls })
+})
+
+// GET /assets/:id/clips — clips, captions and subtitles from the repurposing engine
+app.get('/assets/:id/clips', async (req: Request, res: Response) => {
+  const { id } = req.params
+  const asset = await getAssetById(id)
+  if (!asset) {
+    return res.status(404).json({ error: 'Asset not found' })
+  }
+
+  const clips = await getClipsByAssetId(id)
+
+  const withUrls = await Promise.all(
+    clips.map(async (clip) => {
+      let url: string | undefined
+      let subtitlesUrl: string | undefined
+
+      try {
+        url = await generatePresignedDownloadUrl(clip.s3_key)
+      } catch (err) {
+        logger.error(
+          { err: err instanceof Error ? err : new Error(String(err)) },
+          '[asset-service] failed to sign clip URL',
+        )
+      }
+
+      if (clip.subtitles_s3_key) {
+        try {
+          subtitlesUrl = await generatePresignedDownloadUrl(clip.subtitles_s3_key)
+        } catch (err) {
+          logger.error(
+            { err: err instanceof Error ? err : new Error(String(err)) },
+            '[asset-service] failed to sign subtitles URL',
+          )
+        }
+      }
+
+      return { ...clip, url, subtitles_url: subtitlesUrl }
+    }),
+  )
+
+  return res.status(200).json({ clips: withUrls })
 })
 
 // DELETE /assets/:id — soft-delete asset and all derived GCS objects
@@ -164,17 +269,93 @@ app.delete('/assets/:id', async (req: Request, res: Response) => {
   return res.status(204).send()
 })
 
+// ─── Local GCS stub (development / E2E) ────────────────────────────────────
+// Accepts direct uploads when STUB_GCS is active so the upload flow can run
+// without cloud credentials. Mirrors the CORS behaviour of a GCS bucket.
+function setStubCors(res: Response): void {
+  res.set('Access-Control-Allow-Origin', '*')
+  res.set('Access-Control-Allow-Methods', 'PUT, GET, OPTIONS')
+  res.set('Access-Control-Allow-Headers', 'Content-Type')
+}
+
+app.options('/_stub/gcs/*', (_req: Request, res: Response) => {
+  setStubCors(res)
+  res.status(204).end()
+})
+
+app.put('/_stub/gcs/*', (req: Request, res: Response) => {
+  setStubCors(res)
+  req.on('data', () => undefined)
+  req.on('end', () => res.status(200).end())
+})
+
+app.get('/_stub/gcs/*', (_req: Request, res: Response) => {
+  setStubCors(res)
+  res.status(204).end()
+})
+
 // ─── Health check ─────────────────────────────────────────────────────────
+// ─── Readiness check ─────────────────────────────────────────────────────
+// Verifies the service can reach its database (Cloud Run readiness probe).
+app.get('/ready', async (_req: Request, res: Response) => {
+  try {
+    await pingDatabase()
+    await pingRedis()
+    res.json({ status: 'ready', service: 'asset-service' })
+  } catch {
+    res.status(503).json({ status: 'not_ready', service: 'asset-service' })
+  }
+})
+
 app.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'asset-service', uptime: process.uptime() })
 })
 
+let httpServer: import('http').Server | undefined
+
 const PORT = process.env.PORT ?? 3001
 
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(PORT, () => {
+  httpServer = app.listen(PORT, () => {
     logger.info(`[asset-service] listening on port ${PORT}`)
   })
 }
 
 export { app }
+
+// ─── Graceful shutdown ─────────────────────────────────────────────────────
+// Cloud Run sends SIGTERM before killing the instance. Stop accepting
+// requests, release the DB pool, then exit (forced after 10s).
+if (process.env.NODE_ENV !== 'test') {
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info(`[${signal}] received, shutting down`)
+    const forceExit = setTimeout(() => process.exit(1), 10_000)
+    forceExit.unref()
+
+    try {
+      await disconnect()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to drain message bus',
+      )
+    }
+    await closeHealthRedis().catch(() => undefined)
+
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
+    }
+    try {
+      await closePool()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to close resources',
+      )
+    }
+    process.exit(0)
+  }
+
+  process.once('SIGTERM', () => void shutdown('SIGTERM'))
+  process.once('SIGINT', () => void shutdown('SIGINT'))
+}

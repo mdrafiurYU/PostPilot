@@ -10,9 +10,12 @@ import type { AssetCompressedEvent } from '@postpilot/events'
 import type { Adaptation } from '@postpilot/types'
 import { PLATFORM_VARIANTS } from './platformVariants.js'
 import { encodeAdaptation, probeVideoDimensions } from './adaptationPipeline.js'
-import { uploadToS3 } from './s3.js'
-import { publishEvent, subscribe, startConsuming } from './messageBus.js'
-import { getAssetById, updateAssetStatus, upsertAdaptation } from './db.js'
+import { uploadToS3, downloadFromS3 } from './s3.js'
+import { publishEvent, subscribe, startConsuming, disconnect } from './messageBus.js'
+import { getAssetById, updateAssetStatus, upsertAdaptation, pingDatabase,
+  closePool,
+} from './db.js'
+import { pingRedis, closeHealthRedis } from '@postpilot/queue'
 import { unlink } from 'fs/promises'
 
 // ─── Main adaptation handler ──────────────────────────────────────────────────
@@ -37,6 +40,7 @@ async function handleAssetCompressed(event: AssetCompressedEvent): Promise<void>
   )
   // In production: download from S3 to a temp path
   const localSourcePath = `/tmp/${assetId}_source_for_adaptation.mp4`
+  await downloadFromS3(sourceRendition.s3_key, localSourcePath)
 
   const adaptations: Adaptation[] = []
 
@@ -137,11 +141,25 @@ async function handleAssetCompressed(event: AssetCompressedEvent): Promise<void>
       `[transcoder] fatal error processing asset ${assetId}`,
     )
     await updateAssetStatus(assetId, 'failed')
+  } finally {
+    await unlink(localSourcePath).catch(() => undefined)
   }
 }
 
 // ─── Cloud Run HTTP Health Server ───────────────────────────────────────────
 const app: Express = express()
+
+// ─── Readiness check ─────────────────────────────────────────────────────
+// Verifies the service can reach its database (Cloud Run readiness probe).
+app.get('/ready', async (_req: Request, res: Response) => {
+  try {
+    await pingDatabase()
+    await pingRedis()
+    res.json({ status: 'ready', service: 'transcoder' })
+  } catch {
+    res.status(503).json({ status: 'not_ready', service: 'transcoder' })
+  }
+})
 
 app.get('/health', (_req: Request, res: Response) => {
   res.json({
@@ -150,11 +168,15 @@ app.get('/health', (_req: Request, res: Response) => {
   })
 })
 
+let httpServer: import('http').Server | undefined
+
 const PORT = Number(process.env.PORT || 8080)
 
-app.listen(PORT, () => {
-  logger.info(`[transcoder] health server listening on port ${PORT}`)
-})
+if (process.env.NODE_ENV !== 'test') {
+  httpServer = app.listen(PORT, () => {
+    logger.info(`[transcoder] health server listening on port ${PORT}`)
+  })
+}
 
 // ─── Worker startup ─────────────────────────────────────────────────────────
 
@@ -190,3 +212,40 @@ if (process.env.NODE_ENV !== 'test') {
 }
 
 export { app, handleAssetCompressed }
+
+// ─── Graceful shutdown ─────────────────────────────────────────────────────
+// Cloud Run sends SIGTERM before killing the instance. Stop accepting
+// requests, release the DB pool, then exit (forced after 10s).
+if (process.env.NODE_ENV !== 'test') {
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info(`[${signal}] received, shutting down`)
+    const forceExit = setTimeout(() => process.exit(1), 10_000)
+    forceExit.unref()
+
+    try {
+      await disconnect()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to drain message bus',
+      )
+    }
+    await closeHealthRedis().catch(() => undefined)
+
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
+    }
+    try {
+      await closePool()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to close resources',
+      )
+    }
+    process.exit(0)
+  }
+
+  process.once('SIGTERM', () => void shutdown('SIGTERM'))
+  process.once('SIGINT', () => void shutdown('SIGINT'))
+}

@@ -11,7 +11,9 @@ import type { Post, Batch } from '@postpilot/types'
 vi.mock('./db.js', () => ({
   insertPost: vi.fn(),
   getPostById: vi.fn(),
+  retryPost: vi.fn(),
   updatePostStatus: vi.fn().mockResolvedValue(undefined),
+  insertCaption: vi.fn(),
   insertBatch: vi.fn(),
   getBatchById: vi.fn(),
   getScheduledPostsDue: vi.fn().mockResolvedValue([]),
@@ -100,6 +102,28 @@ describe('POST /posts — scheduling window enforcement (Req 4.1)', () => {
 
     expect(res.status).toBe(201)
     expect(publishEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'post.scheduled' }))
+  })
+
+  it('prefers the gateway-forwarded creator id over the request body', async () => {
+    const { insertPost } = await import('./db.js')
+    const { app } = await import('./index.js')
+
+    ;(insertPost as ReturnType<typeof vi.fn>).mockImplementation(async (post) => post)
+
+    const { default: supertest } = await import('supertest')
+    const res = await supertest(app)
+      .post('/posts')
+      .set('x-creator-id', 'creator-from-jwt')
+      .send({
+        creator_id: 'spoofed-creator',
+        channel_id: 'channel-1',
+        scheduled_at: new Date(Date.now() + 3600_000).toISOString(),
+      })
+
+    expect(res.status).toBe(201)
+    expect(insertPost).toHaveBeenCalledWith(
+      expect.objectContaining({ creator_id: 'creator-from-jwt' }),
+    )
   })
 
   it('accepts a post scheduled exactly 90 days from now', async () => {
@@ -536,5 +560,103 @@ describe('GET /batches/:id', () => {
 
     const res = await supertest(app).get('/batches/nonexistent')
     expect(res.status).toBe(404)
+  })
+})
+
+// ─── POST /posts/:id/retry ─────────────────────────────────────────────────────
+
+describe('POST /posts/:id/retry', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('requeues a failed post', async () => {
+    const { getPostById, retryPost } = await import('./db.js')
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    ;(getPostById as ReturnType<typeof vi.fn>).mockResolvedValue(makePost({ status: 'failed' }))
+    ;(retryPost as ReturnType<typeof vi.fn>).mockResolvedValue(makePost({ status: 'scheduled' }))
+
+    const res = await supertest(app).post('/posts/post-1/retry')
+
+    expect(res.status).toBe(200)
+    expect(res.body.status).toBe('scheduled')
+    expect(retryPost).toHaveBeenCalledWith('post-1')
+  })
+
+  it('returns 409 when the post is not failed', async () => {
+    const { getPostById } = await import('./db.js')
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    ;(getPostById as ReturnType<typeof vi.fn>).mockResolvedValue(makePost({ status: 'published' }))
+
+    const res = await supertest(app).post('/posts/post-1/retry')
+    expect(res.status).toBe(409)
+  })
+
+  it('returns 404 when the post does not exist', async () => {
+    const { getPostById } = await import('./db.js')
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    ;(getPostById as ReturnType<typeof vi.fn>).mockResolvedValue(null)
+
+    const res = await supertest(app).post('/posts/missing/retry')
+    expect(res.status).toBe(404)
+  })
+})
+
+// ─── Caption persistence ──────────────────────────────────────────────────────
+
+describe('POST /posts with caption text', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('persists the caption and links it to the post', async () => {
+    const { insertPost, insertCaption, getChannelById } = await import('./db.js')
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    ;(getChannelById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 'channel-1',
+      creator_id: 'creator-1',
+      platform: 'tiktok',
+      platform_user_id: 'u1',
+      platform_username: 'creator',
+      token_vault_key: 'key',
+      token_expires_at: new Date(),
+      status: 'active',
+      post_count: 0,
+      created_at: new Date(),
+      updated_at: new Date(),
+    })
+    ;(insertCaption as ReturnType<typeof vi.fn>).mockImplementation(async (caption) => caption)
+    ;(insertPost as ReturnType<typeof vi.fn>).mockImplementation(async (post) => post)
+
+    const res = await supertest(app)
+      .post('/posts')
+      .send({
+        creator_id: 'creator-1',
+        channel_id: 'channel-1',
+        asset_id: 'asset-1',
+        scheduled_at: new Date(Date.now() + 3600_000).toISOString(),
+        caption: 'My first post #hello #world',
+      })
+
+    expect(res.status).toBe(201)
+    expect(insertCaption).toHaveBeenCalledWith(
+      expect.objectContaining({
+        asset_id: 'asset-1',
+        platform: 'tiktok',
+        text: 'My first post #hello #world',
+        hashtags: ['hello', 'world'],
+      }),
+    )
+    expect(insertPost).toHaveBeenCalledWith(
+      expect.objectContaining({ caption_id: expect.any(String) }),
+    )
   })
 })

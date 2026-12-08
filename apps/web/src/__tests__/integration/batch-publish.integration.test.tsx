@@ -1,9 +1,9 @@
 /**
  * Integration test: Batch publish flow
- * create batch → WS messages → per-post status updates in UI
+ * create posts → create batch → SSE messages → per-post status updates in UI
  * Requirements: 3.8
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -14,6 +14,29 @@ vi.mock('@/lib/api/batches', () => ({
   batchesKeys: { detail: (id: string) => ['batches', id] },
   createBatch: vi.fn(),
   getBatch: vi.fn(),
+}))
+
+// Mock posts API
+vi.mock('@/lib/api/posts', () => ({
+  createPost: vi.fn(),
+}))
+
+// Mock assets + channels APIs used by the composer pickers
+vi.mock('@/lib/api/assets', () => ({
+  assetsKeys: { all: ['assets'] },
+  getAssets: vi.fn(async () => ({
+    assets: [{ id: 'asset-1', filename: 'video.mp4' }],
+    total: 1,
+    limit: 200,
+    offset: 0,
+  })),
+}))
+
+vi.mock('@/lib/api/channels', () => ({
+  channelsKeys: { all: ['channels'] },
+  getChannels: vi.fn(async () => [
+    { id: 'ch-1', platform: 'tiktok', platform_username: 'creator' },
+  ]),
 }))
 
 // Mock apiClient
@@ -33,6 +56,7 @@ vi.mock('next-auth/react', () => ({
   useSession: vi.fn(() => ({
     data: {
       accessToken: 'test-jwt-token',
+      creatorId: 'creator-1',
       user: { id: 'creator-1', email: 'test@example.com', name: 'Test' },
       expires: new Date().toISOString(),
     },
@@ -41,36 +65,32 @@ vi.mock('next-auth/react', () => ({
 }))
 
 import { createBatch } from '@/lib/api/batches'
+import { createPost } from '@/lib/api/posts'
 import { BatchComposer } from '@/components/composer/BatchComposer'
 
-// WebSocket mock
-class MockWebSocket {
-  static instances: MockWebSocket[] = []
-  url: string
-  onopen: ((e: Event) => void) | null = null
-  onmessage: ((e: MessageEvent) => void) | null = null
-  onclose: ((e: CloseEvent) => void) | null = null
-  onerror: ((e: Event) => void) | null = null
-  readyState: number = WebSocket.CONNECTING
+// ─── SSE reader mock ─────────────────────────────────────────────────────────
 
-  constructor(url: string) {
-    this.url = url
-    MockWebSocket.instances.push(this)
-    setTimeout(() => {
-      this.readyState = WebSocket.OPEN
-      this.onopen?.(new Event('open'))
-    }, 0)
+class MockReader {
+  private queue: Uint8Array[] = []
+  private resolvers: Array<(v: { done: boolean; value?: Uint8Array }) => void> = []
+
+  read(): Promise<{ done: boolean; value?: Uint8Array }> {
+    if (this.queue.length > 0) {
+      return Promise.resolve({ done: false, value: this.queue.shift() })
+    }
+    return new Promise((resolve) => this.resolvers.push(resolve))
   }
 
-  send = vi.fn()
-  close = vi.fn(() => {
-    this.readyState = WebSocket.CLOSED
-  })
-
-  simulateMessage(data: unknown) {
-    this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(data) }))
+  push(text: string) {
+    const chunk = new TextEncoder().encode(text)
+    const resolve = this.resolvers.shift()
+    if (resolve) resolve({ done: false, value: chunk })
+    else this.queue.push(chunk)
   }
 }
+
+let reader: MockReader
+let fetchMock: ReturnType<typeof vi.fn>
 
 function makeQueryClient() {
   return new QueryClient({
@@ -78,79 +98,74 @@ function makeQueryClient() {
   })
 }
 
+function renderComposer() {
+  const qc = makeQueryClient()
+  return render(
+    <QueryClientProvider client={qc}>
+      <BatchComposer />
+    </QueryClientProvider>,
+  )
+}
+
 describe('Batch publish flow integration', () => {
-  let originalWebSocket: typeof WebSocket
-
   beforeEach(() => {
-    MockWebSocket.instances = []
-    originalWebSocket = global.WebSocket
-    global.WebSocket = MockWebSocket as unknown as typeof WebSocket
+    reader = new MockReader()
+    fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      body: { getReader: () => reader },
+    })
+    vi.stubGlobal('fetch', fetchMock)
     vi.clearAllMocks()
-  })
-
-  afterEach(() => {
-    global.WebSocket = originalWebSocket
-  })
-
-  it('creates batch and shows success state after submission', async () => {
+    vi.mocked(createPost).mockResolvedValue({
+      id: 'post-1',
+      creator_id: 'creator-1',
+      channel_id: 'ch-1',
+      scheduled_at: new Date(Date.now() + 86400000),
+      status: 'scheduled',
+      retry_count: 0,
+      created_at: new Date(),
+      updated_at: new Date(),
+    })
     vi.mocked(createBatch).mockResolvedValue({
       id: 'batch-abc',
-      posts: [
-        {
-          id: 'post-1',
-          creator_id: 'creator-1',
-          channel_id: 'ch-1',
-          scheduled_at: new Date(Date.now() + 86400000).toISOString(),
-          status: 'draft',
-          created_at: new Date().toISOString(),
-        },
-      ],
+      creator_id: 'creator-1',
+      name: 'Batch',
+      post_ids: ['post-1'],
+      status: 'scheduled',
+      created_at: new Date(),
+      updated_at: new Date(),
+    })
+  })
+
+  it('creates posts and a batch after submission', async () => {
+    renderComposer()
+
+    await waitFor(() => {
+      expect(screen.getByText('video.mp4')).toBeInTheDocument()
     })
 
-    const qc = makeQueryClient()
-    render(
-      <QueryClientProvider client={qc}>
-        <BatchComposer />
-      </QueryClientProvider>,
-    )
+    const selects = screen.getAllByRole('combobox')
+    await userEvent.selectOptions(selects[0], 'asset-1')
+    await userEvent.selectOptions(selects[1], 'ch-1')
 
-    // Fill in the first post
-    const assetInputs = screen.getAllByPlaceholderText('Asset ID')
-    const channelInputs = screen.getAllByPlaceholderText('Channel ID')
-    await userEvent.type(assetInputs[0], 'asset-1')
-    await userEvent.type(channelInputs[0], 'ch-1')
-
-    // Submit the batch
     await userEvent.click(screen.getByRole('button', { name: /create batch/i }))
 
     await waitFor(() => {
+      expect(createPost).toHaveBeenCalledWith(
+        expect.objectContaining({ creator_id: 'creator-1', asset_id: 'asset-1', channel_id: 'ch-1' }),
+      )
       expect(createBatch).toHaveBeenCalledWith(
-        expect.objectContaining({
-          posts: expect.arrayContaining([
-            expect.objectContaining({ asset_id: 'asset-1', channel_id: 'ch-1' }),
-          ]),
-        }),
+        expect.objectContaining({ creator_id: 'creator-1', post_ids: ['post-1'] }),
       )
     })
 
-    // Success message should appear
     await waitFor(() => {
       expect(screen.getByText(/batch created successfully/i)).toBeInTheDocument()
     })
   })
 
-  it('connects to /ws/batches/:id after batch creation', async () => {
-    vi.mocked(createBatch).mockResolvedValue({
-      id: 'batch-xyz',
-      posts: [],
-    })
-
-    const qc = makeQueryClient()
-    render(
-      <QueryClientProvider client={qc}>
-        <BatchComposer />
-      </QueryClientProvider>,
-    )
+  it('opens the SSE stream for the batch after creation', async () => {
+    renderComposer()
 
     await userEvent.click(screen.getByRole('button', { name: /create batch/i }))
 
@@ -158,85 +173,53 @@ describe('Batch publish flow integration', () => {
       expect(screen.getByText(/batch created successfully/i)).toBeInTheDocument()
     })
 
-    // A WebSocket should have been opened for the batch
     await waitFor(() => {
-      const batchWs = MockWebSocket.instances.find((ws) => ws.url.includes('/ws/batches/batch-xyz'))
-      expect(batchWs).toBeDefined()
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/batches/batch-abc/stream'),
+        expect.objectContaining({
+          headers: { Authorization: 'Bearer test-jwt-token' },
+        }),
+      )
     })
   })
 
-  it('displays per-post status updates received via WebSocket', async () => {
-    vi.mocked(createBatch).mockResolvedValue({
-      id: 'batch-status-test',
-      posts: [],
-    })
-
-    const qc = makeQueryClient()
-    render(
-      <QueryClientProvider client={qc}>
-        <BatchComposer />
-      </QueryClientProvider>,
-    )
+  it('displays per-post status updates received via SSE', async () => {
+    renderComposer()
 
     await userEvent.click(screen.getByRole('button', { name: /create batch/i }))
-
     await waitFor(() => {
       expect(screen.getByText(/batch created successfully/i)).toBeInTheDocument()
     })
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
 
-    // Wait for WS to be created
-    await waitFor(() => {
-      expect(MockWebSocket.instances.some((ws) => ws.url.includes('/ws/batches/'))).toBe(true)
-    })
-
-    const batchWs = MockWebSocket.instances.find((ws) => ws.url.includes('/ws/batches/'))!
-
-    // Simulate per-post status messages
     act(() => {
-      batchWs.simulateMessage({ post_id: 'post-001', status: 'publishing' })
+      reader.push('data: {"postId":"post-001","status":"publishing"}\n\n')
     })
-
     await waitFor(() => {
       expect(screen.getByText('publishing')).toBeInTheDocument()
     })
 
     act(() => {
-      batchWs.simulateMessage({ post_id: 'post-001', status: 'published' })
+      reader.push('data: {"postId":"post-001","status":"published"}\n\n')
     })
-
     await waitFor(() => {
       expect(screen.getByText('published')).toBeInTheDocument()
     })
   })
 
   it('shows multiple post statuses simultaneously', async () => {
-    vi.mocked(createBatch).mockResolvedValue({
-      id: 'batch-multi',
-      posts: [],
-    })
-
-    const qc = makeQueryClient()
-    render(
-      <QueryClientProvider client={qc}>
-        <BatchComposer />
-      </QueryClientProvider>,
-    )
+    renderComposer()
 
     await userEvent.click(screen.getByRole('button', { name: /create batch/i }))
-
     await waitFor(() => {
       expect(screen.getByText(/batch created successfully/i)).toBeInTheDocument()
     })
-
-    await waitFor(() => {
-      expect(MockWebSocket.instances.some((ws) => ws.url.includes('/ws/batches/'))).toBe(true)
-    })
-
-    const batchWs = MockWebSocket.instances.find((ws) => ws.url.includes('/ws/batches/'))!
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
 
     act(() => {
-      batchWs.simulateMessage({ post_id: 'post-A', status: 'published' })
-      batchWs.simulateMessage({ post_id: 'post-B', status: 'failed' })
+      reader.push(
+        'data: {"postId":"post-A","status":"published"}\n\ndata: {"postId":"post-B","status":"failed"}\n\n',
+      )
     })
 
     await waitFor(() => {
@@ -246,21 +229,14 @@ describe('Batch publish flow integration', () => {
   })
 
   it('shows inline error when adding more than 50 posts', async () => {
-    const qc = makeQueryClient()
-    render(
-      <QueryClientProvider client={qc}>
-        <BatchComposer />
-      </QueryClientProvider>,
-    )
+    renderComposer()
 
     const addButton = screen.getByRole('button', { name: /add post/i })
 
-    // Add posts up to 50 (starts with 1, need 49 more clicks)
     for (let i = 0; i < 49; i++) {
       await userEvent.click(addButton)
     }
 
-    // 51st attempt (clicking when already at 50)
     await userEvent.click(addButton)
 
     await waitFor(() => {
@@ -268,26 +244,19 @@ describe('Batch publish flow integration', () => {
     })
   })
 
-  it('includes JWT token in WebSocket URL', async () => {
-    vi.mocked(createBatch).mockResolvedValue({
-      id: 'batch-token-test',
-      posts: [],
-    })
-
-    const qc = makeQueryClient()
-    render(
-      <QueryClientProvider client={qc}>
-        <BatchComposer />
-      </QueryClientProvider>,
-    )
+  it('includes JWT token in the SSE request', async () => {
+    renderComposer()
 
     await userEvent.click(screen.getByRole('button', { name: /create batch/i }))
 
     await waitFor(() => {
-      const batchWs = MockWebSocket.instances.find((ws) =>
-        ws.url.includes('/ws/batches/batch-token-test'),
+      const call = fetchMock.mock.calls.find((c) =>
+        String(c[0]).includes('/batches/batch-abc/stream'),
       )
-      expect(batchWs?.url).toContain('token=test-jwt-token')
+      expect(call).toBeDefined()
+      expect((call![1] as { headers: Record<string, string> }).headers.Authorization).toBe(
+        'Bearer test-jwt-token',
+      )
     })
   })
 })

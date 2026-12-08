@@ -8,19 +8,48 @@ import express, { type Express } from 'express'
 import type { Request, Response } from 'express'
 import type { Platform } from '@postpilot/types'
 import bcrypt from 'bcryptjs'
-import { getOAuthConfig } from './platformAdapters.js'
+import {
+  getOAuthConfig,
+  exchangeCodeForTokens,
+  revokeTokenOnPlatform,
+} from './platformAdapters.js'
 import { storeTokens, getTokens, deleteTokens } from './vault.js'
 import {
   insertChannel,
   getChannelById,
+  getChannelsByCreator,
   getChannelsByCreatorAndPlatform,
   updateChannelStatus,
   cancelPostsByChannel,
   createUserWithEmail,
   getUserByEmail,
+  getUserById,
+  updateUserProfile,
+  updateUserEmail,
+  deleteUser,
+  updateUserPassword,
+  markEmailVerified,
+  insertEmailVerificationToken,
+  consumeEmailVerificationToken,
+  deleteEmailVerificationTokens,
+  insertPasswordResetToken,
+  consumePasswordResetToken,
+  deletePasswordResetTokens,
+  type User,
+  pingDatabase,
+  closePool,
 } from './db.js'
+import { pingRedis, closeHealthRedis } from '@postpilot/queue'
 import { startTokenRefreshJob } from './tokenRefresh.js'
+import { disconnect } from './messageBus.js'
 import { setOAuthState, popOAuthState } from './oauthStateStore.js'
+import {
+  generateToken,
+  hashToken,
+  EMAIL_VERIFICATION_TTL_MS,
+  PASSWORD_RESET_TTL_MS,
+} from './tokens.js'
+import { sendVerificationEmail, sendPasswordResetEmail } from './mailer.js'
 
 const app: Express = express()
 app.use(express.json())
@@ -36,8 +65,61 @@ const VALID_PLATFORMS = new Set<Platform>([
 
 const MAX_CHANNELS_PER_PLATFORM = 10
 
+const WEB_APP_URL = process.env.WEB_APP_URL ?? 'http://localhost:3001'
+
+/** Redirect the browser back to the web app's OAuth callback page. */
+function webCallbackRedirect(
+  res: Response,
+  platform: string,
+  params: Record<string, string>,
+): void {
+  const query = new URLSearchParams(params).toString()
+  res.redirect(`${WEB_APP_URL}/auth/${platform}/callback?${query}`)
+}
+
 function isPlatform(value: string): value is Platform {
   return VALID_PLATFORMS.has(value as Platform)
+}
+
+const PASSWORD_MIN_LENGTH = 6
+
+/** Public user shape — never includes credentials. */
+function toProfile(user: User) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    avatar_url: user.avatar_url,
+    email_verified: user.email_verified,
+    email_verified_at: user.email_verified_at,
+    created_at: user.created_at,
+    updated_at: user.updated_at,
+  }
+}
+
+/** Issue (and email) a fresh verification token, replacing older ones. */
+async function issueVerificationEmail(user: User): Promise<void> {
+  await deleteEmailVerificationTokens(user.id)
+  const token = generateToken()
+  await insertEmailVerificationToken(
+    user.id,
+    hashToken(token),
+    new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS),
+  )
+  await sendVerificationEmail(user.email, token)
+}
+
+// In production, throttle outbound account emails per address. Always return
+// the same generic response so callers can't probe which emails exist.
+const EMAIL_COOLDOWN_MS = 60_000
+const lastEmailSentAt = new Map<string, number>()
+
+function isEmailThrottled(email: string): boolean {
+  if (process.env.NODE_ENV !== 'production') return false
+  const last = lastEmailSentAt.get(email) ?? 0
+  if (Date.now() - last < EMAIL_COOLDOWN_MS) return true
+  lastEmailSentAt.set(email, Date.now())
+  return false
 }
 
 // ─── POST /auth/signup ─────────────────────────────────────────────────────────
@@ -69,8 +151,15 @@ app.post('/auth/signup', async (req: Request, res: Response) => {
     // Create user
     const user = await createUserWithEmail(email, password, name)
 
+    // Send the verification email. Signup still succeeds if email fails.
+    try {
+      await issueVerificationEmail(user)
+    } catch (err) {
+      logger.error({ err, email }, 'failed to send verification email')
+    }
+
     // Return safe user data (no password hash)
-    const { password_hash, ...safeUser } = user
+    const { password_hash: _password_hash, ...safeUser } = user
     return res.status(201).json({ user: safeUser })
   } catch (err) {
     logger.error({ err, email }, 'signup failed')
@@ -100,12 +189,241 @@ app.post('/auth/login', async (req: Request, res: Response) => {
     }
 
     // Return user data (no password hash)
-    const { password_hash, ...safeUser } = user
+    const { password_hash: _password_hash, ...safeUser } = user
     return res.json({ user: safeUser })
   } catch (err) {
     logger.error({ err, email }, 'login failed')
     return res.status(500).json({ error: 'Login failed' })
   }
+})
+
+// ─── Account management: profile, password change, verification, reset ───────
+// The API gateway validates the JWT and forwards the creator id as
+// x-creator-id; when present it must match the :id being modified.
+
+function forbiddenIfMismatched(req: Request, id: string): boolean {
+  const authId = req.headers['x-creator-id']
+  return typeof authId === 'string' && authId.length > 0 && authId !== id
+}
+
+// GET /auth/users/:id — profile
+app.get('/auth/users/:id', async (req: Request, res: Response) => {
+  const { id } = req.params
+  if (forbiddenIfMismatched(req, id)) return res.status(403).json({ error: 'Forbidden' })
+
+  const user = await getUserById(id)
+  if (!user) return res.status(404).json({ error: 'User not found' })
+  return res.status(200).json(toProfile(user))
+})
+
+// PATCH /auth/users/:id — update profile (name, avatar_url)
+app.patch('/auth/users/:id', async (req: Request, res: Response) => {
+  const { id } = req.params
+  if (forbiddenIfMismatched(req, id)) return res.status(403).json({ error: 'Forbidden' })
+
+  const { name, avatar_url } = req.body as { name?: unknown; avatar_url?: unknown }
+  if (name !== undefined && (typeof name !== 'string' || name.length > 100)) {
+    return res.status(422).json({ error: 'name must be a string of at most 100 characters' })
+  }
+  if (
+    avatar_url !== undefined &&
+    avatar_url !== null &&
+    (typeof avatar_url !== 'string' || avatar_url.length > 500)
+  ) {
+    return res.status(422).json({ error: 'avatar_url must be a string of at most 500 characters' })
+  }
+
+  const user = await getUserById(id)
+  if (!user) return res.status(404).json({ error: 'User not found' })
+
+  const trimmed = typeof name === 'string' ? name.trim() : ''
+  const nextName = name !== undefined ? (trimmed.length > 0 ? trimmed : null) : user.name
+  const nextAvatar =
+    avatar_url === null || avatar_url === ''
+      ? null
+      : typeof avatar_url === 'string'
+        ? avatar_url.trim()
+        : user.avatar_url
+
+  const updated = await updateUserProfile(id, nextName, nextAvatar)
+  if (!updated) return res.status(404).json({ error: 'User not found' })
+  return res.status(200).json(toProfile(updated))
+})
+
+// POST /auth/users/:id/email — change the account email (requires password)
+// The new address must be re-verified.
+app.post('/auth/users/:id/email', async (req: Request, res: Response) => {
+  const { id } = req.params
+  if (forbiddenIfMismatched(req, id)) return res.status(403).json({ error: 'Forbidden' })
+
+  const { new_email, current_password } = req.body as {
+    new_email?: string
+    current_password?: string
+  }
+
+  if (!new_email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(new_email)) {
+    return res.status(400).json({ error: 'A valid new_email is required' })
+  }
+  if (!current_password) {
+    return res.status(400).json({ error: 'current_password is required' })
+  }
+
+  const user = await getUserById(id)
+  if (!user) return res.status(404).json({ error: 'User not found' })
+
+  const valid = await bcrypt.compare(current_password, user.password_hash)
+  if (!valid) return res.status(401).json({ error: 'Current password is incorrect' })
+
+  if (new_email.toLowerCase() === user.email.toLowerCase()) {
+    return res.status(400).json({ error: 'New email must differ from the current email' })
+  }
+
+  const existing = await getUserByEmail(new_email)
+  if (existing) return res.status(409).json({ error: 'Email already registered' })
+
+  const updated = await updateUserEmail(id, new_email)
+  if (!updated) return res.status(404).json({ error: 'User not found' })
+
+  try {
+    await issueVerificationEmail(updated)
+  } catch (err) {
+    logger.error({ err, email: new_email }, 'failed to send verification email after email change')
+  }
+
+  return res.status(200).json(toProfile(updated))
+})
+
+// DELETE /auth/users/:id — permanently delete the account (requires password)
+app.delete('/auth/users/:id', async (req: Request, res: Response) => {
+  const { id } = req.params
+  if (forbiddenIfMismatched(req, id)) return res.status(403).json({ error: 'Forbidden' })
+
+  const { password } = req.body as { password?: string }
+  if (!password) return res.status(400).json({ error: 'password is required' })
+
+  const user = await getUserById(id)
+  if (!user) return res.status(404).json({ error: 'User not found' })
+
+  const valid = await bcrypt.compare(password, user.password_hash)
+  if (!valid) return res.status(401).json({ error: 'Password is incorrect' })
+
+  await deleteUser(id)
+  logger.info(`[auth-service] account deleted: ${id}`)
+  return res.status(204).send()
+})
+
+// POST /auth/users/:id/password — change password (requires the current one)
+app.post('/auth/users/:id/password', async (req: Request, res: Response) => {
+  const { id } = req.params
+  if (forbiddenIfMismatched(req, id)) return res.status(403).json({ error: 'Forbidden' })
+
+  const { current_password, new_password } = req.body as {
+    current_password?: string
+    new_password?: string
+  }
+
+  if (!current_password || !new_password) {
+    return res.status(400).json({ error: 'current_password and new_password are required' })
+  }
+  if (new_password.length < PASSWORD_MIN_LENGTH) {
+    return res.status(400).json({ error: `Password must be at least ${PASSWORD_MIN_LENGTH} characters` })
+  }
+
+  const user = await getUserById(id)
+  if (!user) return res.status(404).json({ error: 'User not found' })
+
+  const valid = await bcrypt.compare(current_password, user.password_hash)
+  if (!valid) return res.status(401).json({ error: 'Current password is incorrect' })
+
+  await updateUserPassword(id, await bcrypt.hash(new_password, 10))
+  return res.status(204).send()
+})
+
+// POST /auth/forgot-password — always returns the same generic response
+app.post('/auth/forgot-password', async (req: Request, res: Response) => {
+  const { email } = req.body as { email?: string }
+  const generic = {
+    message: 'If an account exists for that email, a password reset link has been sent.',
+  }
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'A valid email is required' })
+  }
+
+  try {
+    const user = await getUserByEmail(email)
+    if (user && !isEmailThrottled(email)) {
+      await deletePasswordResetTokens(user.id)
+      const token = generateToken()
+      await insertPasswordResetToken(
+        user.id,
+        hashToken(token),
+        new Date(Date.now() + PASSWORD_RESET_TTL_MS),
+      )
+      await sendPasswordResetEmail(user.email, token)
+    }
+  } catch (err) {
+    logger.error({ err, email }, 'forgot-password failed')
+    // Fall through to the generic response so the outcome isn't leaked.
+  }
+
+  return res.status(200).json(generic)
+})
+
+// POST /auth/reset-password — consume a reset token and set a new password
+app.post('/auth/reset-password', async (req: Request, res: Response) => {
+  const { token, new_password } = req.body as { token?: string; new_password?: string }
+
+  if (!token) return res.status(400).json({ error: 'token is required' })
+  if (!new_password || new_password.length < PASSWORD_MIN_LENGTH) {
+    return res.status(400).json({ error: `Password must be at least ${PASSWORD_MIN_LENGTH} characters` })
+  }
+
+  const userId = await consumePasswordResetToken(hashToken(token))
+  if (!userId) {
+    return res.status(400).json({ error: 'Invalid or expired reset token' })
+  }
+
+  await updateUserPassword(userId, await bcrypt.hash(new_password, 10))
+  await deletePasswordResetTokens(userId)
+  return res.status(200).json({ message: 'Password updated. You can now sign in.' })
+})
+
+// POST /auth/verify-email — consume a verification token
+app.post('/auth/verify-email', async (req: Request, res: Response) => {
+  const { token } = req.body as { token?: string }
+  if (!token) return res.status(400).json({ error: 'token is required' })
+
+  const userId = await consumeEmailVerificationToken(hashToken(token))
+  if (!userId) {
+    return res.status(400).json({ error: 'Invalid or expired verification token' })
+  }
+
+  await markEmailVerified(userId)
+  return res.status(200).json({ verified: true })
+})
+
+// POST /auth/resend-verification — always returns the same generic response
+app.post('/auth/resend-verification', async (req: Request, res: Response) => {
+  const { email } = req.body as { email?: string }
+  const generic = {
+    message: 'If an unverified account exists for that email, a verification link has been sent.',
+  }
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'A valid email is required' })
+  }
+
+  try {
+    const user = await getUserByEmail(email)
+    if (user && !user.email_verified && !isEmailThrottled(email)) {
+      await issueVerificationEmail(user)
+    }
+  } catch (err) {
+    logger.error({ err, email }, 'resend-verification failed')
+  }
+
+  return res.status(200).json(generic)
 })
 
 // ─── GET /auth/:platform/connect ───────────────────────────────────────────
@@ -160,33 +478,32 @@ app.get('/auth/:platform/callback', async (req: Request, res: Response) => {
   }
 
   if (!state) {
-    return res.status(400).json({ error: 'Invalid or missing state parameter (CSRF check failed)' })
+    return webCallbackRedirect(res, platform, { error: 'Missing state parameter (CSRF check failed)' })
   }
 
   const stateData = await popOAuthState(state)
   if (!stateData) {
-    return res.status(400).json({ error: 'Invalid or missing state parameter (CSRF check failed)' })
+    return webCallbackRedirect(res, platform, { error: 'Invalid state parameter (CSRF check failed)' })
   }
 
   if (stateData.platform !== platform) {
-    return res.status(400).json({ error: 'State platform mismatch' })
+    return webCallbackRedirect(res, platform, { error: 'State platform mismatch' })
   }
 
   if (!code) {
-    return res.status(400).json({ error: 'Authorization code is required' })
+    return webCallbackRedirect(res, platform, { error: 'Authorization code is missing' })
   }
 
   const config = getOAuthConfig(platform)
   const redirectUri = `${process.env.BASE_URL ?? 'http://localhost:3004'}/auth/${platform}/callback`
 
-  // Exchange code for tokens — stub the HTTP call; replace with real call in production.
-  const tokenResponse = await exchangeCodeForTokens(
-    config.tokenUrl,
-    config.clientId,
-    config.clientSecret,
-    code,
-    redirectUri,
-  )
+  let tokenResponse: Awaited<ReturnType<typeof exchangeCodeForTokens>>
+  try {
+    tokenResponse = await exchangeCodeForTokens(platform, config, code, redirectUri)
+  } catch (err) {
+    logger.error({ err, platform }, 'OAuth token exchange failed')
+    return webCallbackRedirect(res, platform, { error: 'OAuth token exchange failed' })
+  }
 
   const channelId = crypto.randomUUID()
   const vaultKey = `postpilot/channels/${channelId}/tokens`
@@ -214,7 +531,23 @@ app.get('/auth/:platform/callback', async (req: Request, res: Response) => {
     updated_at: now,
   })
 
-  return res.status(200).json({ channel })
+  return webCallbackRedirect(res, platform, {
+    connected: '1',
+    username: channel.platform_username,
+  })
+})
+
+// ─── GET /channels?creator_id= ─────────────────────────────────────────────
+// Lists a creator's connected channels.
+app.get('/channels', async (req: Request, res: Response) => {
+  const { creator_id } = req.query as Record<string, string | undefined>
+
+  if (typeof creator_id !== 'string' || !creator_id) {
+    return res.status(422).json({ error: 'creator_id is required' })
+  }
+
+  const channels = await getChannelsByCreator(creator_id)
+  return res.status(200).json(channels)
 })
 
 // ─── DELETE /channels/:id ──────────────────────────────────────────────────
@@ -227,7 +560,7 @@ app.delete('/channels/:id', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Channel not found' })
   }
 
-  // Revoke tokens via platform (stub the HTTP call)
+  // Revoke tokens via platform
   try {
     const tokens = await getTokens(channel.token_vault_key)
     await revokeTokenOnPlatform(channel.platform, tokens.access_token)
@@ -248,67 +581,70 @@ app.delete('/channels/:id', async (req: Request, res: Response) => {
   return res.status(204).send()
 })
 
-// ─── Stub: exchange authorization code for tokens ─────────────────────────
-// Replace with real HTTP call in production.
-async function exchangeCodeForTokens(
-  tokenUrl: string,
-  clientId: string,
-  clientSecret: string,
-  code: string,
-  redirectUri: string,
-): Promise<{
-  access_token: string
-  refresh_token: string
-  expires_at: number
-  platform_user_id: string
-  platform_username: string
-}> {
-  // In dev/test, return a mock token response
-  // Production: POST to tokenUrl with grant_type=authorization_code
-  // const response = await fetch(tokenUrl, {
-  //   method: 'POST',
-  //   headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-  //   body: new URLSearchParams({
-  //     grant_type: 'authorization_code',
-  //     code,
-  //     redirect_uri: redirectUri,
-  //     client_id: clientId,
-  //     client_secret: clientSecret,
-  //   }),
-  // })
-  // const data = await response.json()
-  // return { access_token: data.access_token, refresh_token: data.refresh_token, ... }
-
-  return {
-    access_token: `stub_access_${crypto.randomUUID()}`,
-    refresh_token: `stub_refresh_${crypto.randomUUID()}`,
-    expires_at: Date.now() + 3600 * 1000,
-    platform_user_id: `stub_user_${crypto.randomUUID()}`,
-    platform_username: 'stub_username',
-  }
-}
-
-// ─── Stub: revoke token on platform ───────────────────────────────────────
-// Replace with real HTTP call in production.
-async function revokeTokenOnPlatform(platform: Platform, accessToken: string): Promise<void> {
-  // Production: call platform-specific revoke endpoint
-  // e.g. for Google: POST https://oauth2.googleapis.com/revoke?token=<accessToken>
-  logger.info(`[auth-service] stub: revoking token for platform ${platform}`)
-}
-
 // ─── Health check ─────────────────────────────────────────────────────────
+// ─── Readiness check ─────────────────────────────────────────────────────
+// Verifies the service can reach its database (Cloud Run readiness probe).
+app.get('/ready', async (_req: Request, res: Response) => {
+  try {
+    await pingDatabase()
+    await pingRedis()
+    res.json({ status: 'ready', service: 'auth-service' })
+  } catch {
+    res.status(503).json({ status: 'not_ready', service: 'auth-service' })
+  }
+})
+
 app.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'auth-service', uptime: process.uptime() })
 })
 
 // ─── Start server ──────────────────────────────────────────────────────────
+let httpServer: import('http').Server | undefined
+
 const PORT = process.env.PORT ?? 3004
 
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(PORT, () => {
+  httpServer = app.listen(PORT, () => {
     logger.info(`[auth-service] listening on port ${PORT}`)
   })
   startTokenRefreshJob()
 }
 
 export { app }
+
+// ─── Graceful shutdown ─────────────────────────────────────────────────────
+// Cloud Run sends SIGTERM before killing the instance. Stop accepting
+// requests, release the DB pool, then exit (forced after 10s).
+if (process.env.NODE_ENV !== 'test') {
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info(`[${signal}] received, shutting down`)
+    const forceExit = setTimeout(() => process.exit(1), 10_000)
+    forceExit.unref()
+
+    try {
+      await disconnect()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to drain message bus',
+      )
+    }
+    await closeHealthRedis().catch(() => undefined)
+
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
+    }
+    try {
+      await closePool()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to close resources',
+      )
+    }
+    process.exit(0)
+  }
+
+  process.once('SIGTERM', () => void shutdown('SIGTERM'))
+  process.once('SIGINT', () => void shutdown('SIGINT'))
+}

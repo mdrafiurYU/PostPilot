@@ -2,7 +2,7 @@
 // Requirements: 3.3, 3.6
 
 import { describe, it, expect } from 'vitest'
-import { generateTimingRecommendations, type TimingSlot } from './timingRecommendation.js'
+import { generateTimingRecommendations } from './timingRecommendation.js'
 
 const NOW = new Date('2024-06-10T12:00:00.000Z')
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000

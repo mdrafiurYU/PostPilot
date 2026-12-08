@@ -1,10 +1,13 @@
 'use client'
 
 import Link from 'next/link'
-import { useParams } from 'next/navigation'
+import { useParams, useRouter } from 'next/navigation'
+import { useMutation } from '@tanstack/react-query'
 import { useAssetPolling } from '@/hooks/useAssetPolling'
+import { deleteAsset } from '@/lib/api/assets'
 import { getAssetStatusDisplay } from '@/lib/validation'
 import { AdaptationViewer } from '@/components/adaptations/AdaptationViewer'
+import { ClipsViewer } from '@/components/clips/ClipsViewer'
 
 function statusBadgeClass(status: string): string {
   if (status === 'ready') return 'bg-green-100 text-green-700'
@@ -14,7 +17,19 @@ function statusBadgeClass(status: string): string {
 
 export default function AssetDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const router = useRouter()
   const { data: asset, isLoading, isError } = useAssetPolling(id)
+
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteAsset(id),
+    onSuccess: () => router.push('/assets'),
+  })
+
+  function handleDelete() {
+    if (window.confirm('Delete this asset and all of its adaptations? This cannot be undone.')) {
+      deleteMutation.mutate()
+    }
+  }
 
   if (isLoading) {
     return (
@@ -45,7 +60,18 @@ export default function AssetDetailPage() {
         <span className={`rounded-full px-3 py-1 text-sm font-medium ${statusBadgeClass(asset.status)}`}>
           {label}
         </span>
+        <button
+          onClick={handleDelete}
+          disabled={deleteMutation.isPending}
+          className="ml-auto rounded border border-red-300 px-3 py-1.5 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50"
+        >
+          {deleteMutation.isPending ? 'Deleting…' : 'Delete'}
+        </button>
       </div>
+
+      {deleteMutation.isError && (
+        <p className="text-sm text-red-600">Failed to delete asset. Please try again.</p>
+      )}
 
       {asset.status === 'failed' && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 space-y-2">
@@ -62,6 +88,7 @@ export default function AssetDetailPage() {
       )}
 
       <AdaptationViewer assetId={id} />
+      <ClipsViewer assetId={id} />
     </div>
   )
 }

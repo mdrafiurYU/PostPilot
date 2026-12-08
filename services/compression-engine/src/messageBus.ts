@@ -15,6 +15,7 @@ import {
   type TypedProducer,
   type TypedConsumer,
   type EventHandler,
+  type TopicName,
 } from '@postpilot/queue'
 
 import type { PostPilotEvent } from '@postpilot/events'
@@ -25,8 +26,8 @@ let producer: TypedProducer | null = null
 let consumer: TypedConsumer | null = null
 
 const pendingSubscriptions: Array<{
-  eventType: string
-  handler: EventHandler<any>
+  eventType: TopicName
+  handler: EventHandler
 }> = []
 
 async function getProducer(): Promise<TypedProducer> {
@@ -57,7 +58,7 @@ export function subscribe<T extends PostPilotEvent>(
     return
   }
 
-  pendingSubscriptions.push({eventType,handler,})
+  pendingSubscriptions.push({ eventType, handler: handler as EventHandler })
 }
 
 /**
@@ -116,7 +117,7 @@ export async function disconnect(): Promise<void> {
  * Simulate receiving an event
  * Used only for tests/local development
  */
-export async function simulateEvent(event: PostPilotEvent): Promise<void> {
+export async function simulateEvent(_event: PostPilotEvent): Promise<void> {
   if (!consumer) {
     logger.warn('[messageBus] no consumer active')
     return

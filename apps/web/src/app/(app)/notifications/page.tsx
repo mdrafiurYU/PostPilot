@@ -1,7 +1,8 @@
 'use client'
 
-import { useQuery } from '@tanstack/react-query'
-import { getNotifications, notificationsKeys } from '@/lib/api/notifications'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useSession } from 'next-auth/react'
+import { getNotifications, markAllRead, notificationsKeys } from '@/lib/api/notifications'
 import NotificationItem from '@/components/notifications/NotificationItem'
 
 function NotificationSkeleton() {
@@ -17,14 +18,36 @@ function NotificationSkeleton() {
 }
 
 export default function NotificationsPage() {
+  const { data: session } = useSession()
+  const creatorId = session?.creatorId
+  const queryClient = useQueryClient()
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: notificationsKeys.all,
-    queryFn: getNotifications,
+    queryFn: () => getNotifications(creatorId!),
+    enabled: !!creatorId,
   })
+
+  const markAllMutation = useMutation({
+    mutationFn: () => markAllRead(creatorId!),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: notificationsKeys.all }),
+  })
+
+  const hasUnread = (data ?? []).some((n) => !n.read)
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-8">
-      <h1 className="mb-6 text-2xl font-semibold text-gray-900">Notifications</h1>
+      <div className="mb-6 flex items-center justify-between">
+        <h1 className="text-2xl font-semibold text-gray-900">Notifications</h1>
+        {hasUnread && (
+          <button
+            onClick={() => markAllMutation.mutate()}
+            disabled={markAllMutation.isPending}
+            className="text-sm text-indigo-600 hover:underline disabled:opacity-50"
+          >
+            {markAllMutation.isPending ? 'Marking…' : 'Mark all as read'}
+          </button>
+        )}
+      </div>
 
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
         {isLoading && (

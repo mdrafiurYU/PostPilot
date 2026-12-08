@@ -22,7 +22,7 @@ exports.up = (pgm) => {
     file_size_bytes: { type: 'bigint', notNull: true },
     duration_seconds: { type: 'numeric' },
     s3_key: { type: 'text', notNull: true },
-    status: { type: 'text', notNull: true, default: "'uploading'" },
+    status: { type: 'text', notNull: true, default: 'uploading' },
     created_at: { type: 'timestamptz', notNull: true, default: pgm.func('now()') },
     updated_at: { type: 'timestamptz', notNull: true, default: pgm.func('now()') },
   })
@@ -73,7 +73,7 @@ exports.up = (pgm) => {
     codec: { type: 'text', notNull: true },
     s3_key: { type: 'text', notNull: true },
     manifest_s3_key: { type: 'text' },
-    status: { type: 'text', notNull: true, default: "'pending'" },
+    status: { type: 'text', notNull: true, default: 'pending' },
     created_at: { type: 'timestamptz', notNull: true, default: pgm.func('now()') },
   })
   pgm.createIndex('adaptations', 'asset_id')
@@ -123,7 +123,7 @@ exports.up = (pgm) => {
     platform: { type: 'text', notNull: true },
     text: { type: 'text', notNull: true },
     character_count: { type: 'integer', notNull: true },
-    hashtags: { type: 'text[]', notNull: true, default: "'{}'" },
+    hashtags: { type: 'text[]', notNull: true, default: '{}' },
     created_at: { type: 'timestamptz', notNull: true, default: pgm.func('now()') },
   })
   pgm.createIndex('captions', 'asset_id')
@@ -142,7 +142,7 @@ exports.up = (pgm) => {
     platform_username: { type: 'text', notNull: true },
     token_vault_key: { type: 'text', notNull: true },
     token_expires_at: { type: 'timestamptz', notNull: true },
-    status: { type: 'text', notNull: true, default: "'active'" },
+    status: { type: 'text', notNull: true, default: 'active' },
     post_count: { type: 'integer', notNull: true, default: 0 },
     created_at: { type: 'timestamptz', notNull: true, default: pgm.func('now()') },
     updated_at: { type: 'timestamptz', notNull: true, default: pgm.func('now()') },
@@ -184,7 +184,7 @@ exports.up = (pgm) => {
     scheduled_at: { type: 'timestamptz', notNull: true },
     published_at: { type: 'timestamptz' },
     platform_post_id: { type: 'text' },
-    status: { type: 'text', notNull: true, default: "'draft'" },
+    status: { type: 'text', notNull: true, default: 'draft' },
     retry_count: { type: 'integer', notNull: true, default: 0 },
     last_error: { type: 'text' },
     created_at: { type: 'timestamptz', notNull: true, default: pgm.func('now()') },
@@ -204,8 +204,8 @@ exports.up = (pgm) => {
     },
     creator_id: { type: 'uuid', notNull: true },
     name: { type: 'text', notNull: true },
-    post_ids: { type: 'uuid[]', notNull: true, default: "'{}'" },
-    status: { type: 'text', notNull: true, default: "'draft'" },
+    post_ids: { type: 'uuid[]', notNull: true, default: '{}' },
+    status: { type: 'text', notNull: true, default: 'draft' },
     created_at: { type: 'timestamptz', notNull: true, default: pgm.func('now()') },
     updated_at: { type: 'timestamptz', notNull: true, default: pgm.func('now()') },
   })

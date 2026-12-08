@@ -6,6 +6,7 @@ import type { Platform } from '@/types'
 interface ConnectButtonProps {
   platform: Platform
   channelCount: number
+  creatorId?: string
 }
 
 const PLATFORM_LABELS: Record<Platform, string> = {
@@ -16,13 +17,14 @@ const PLATFORM_LABELS: Record<Platform, string> = {
   facebook: 'Facebook',
 }
 
-export default function ConnectButton({ platform, channelCount }: ConnectButtonProps) {
-  const canConnect = canConnectChannel(channelCount)
+export default function ConnectButton({ platform, channelCount, creatorId }: ConnectButtonProps) {
+  const canConnect = canConnectChannel(channelCount) && !!creatorId
   const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000'
   const label = PLATFORM_LABELS[platform]
 
   function handleClick() {
-    window.location.href = `${apiUrl}/auth/${platform}/connect`
+    if (!creatorId) return
+    window.location.href = `${apiUrl}/auth/${platform}/connect?creator_id=${encodeURIComponent(creatorId)}`
   }
 
   return (

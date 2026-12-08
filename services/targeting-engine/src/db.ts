@@ -57,22 +57,23 @@ export async function upsertHashtagSuggestions(
     platform,
   ])
 
-  for (const s of suggestions) {
-    await pool.query(
-      `INSERT INTO hashtag_suggestions
-        (id, post_id, hashtag, platform, volume_tier, predicted_reach_score, rank, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())`,
-      [
-        crypto.randomUUID(),
-        postId,
-        s.hashtag,
-        s.platform,
-        s.volume_tier,
-        s.predicted_reach_score,
-        s.rank,
-      ],
-    )
-  }
+  // Single multi-row insert instead of one round trip per hashtag.
+  await pool.query(
+    `INSERT INTO hashtag_suggestions
+       (id, post_id, hashtag, platform, volume_tier, predicted_reach_score, rank, created_at)
+     SELECT gen_random_uuid(), $1, h.hashtag, h.platform, h.volume_tier,
+            h.predicted_reach_score, h.rank, NOW()
+     FROM unnest($2::text[], $3::text[], $4::text[], $5::numeric[], $6::int[])
+       AS h(hashtag, platform, volume_tier, predicted_reach_score, rank)`,
+    [
+      postId,
+      suggestions.map((s) => s.hashtag),
+      suggestions.map((s) => s.platform),
+      suggestions.map((s) => s.volume_tier),
+      suggestions.map((s) => s.predicted_reach_score),
+      suggestions.map((s) => s.rank),
+    ],
+  )
 }
 
 export async function getPost(postId: string): Promise<PostRow | null> {
@@ -100,4 +101,16 @@ export async function getHashtagSuggestions(
     predicted_reach_score: row.predicted_reach_score,
     rank: row.rank,
   }))
+}
+
+// ─── Health / shutdown helpers ──────────────────────────────────────────────
+
+/** Readiness probe: verifies the database connection works. */
+export async function pingDatabase(): Promise<void> {
+  await pool.query('SELECT 1')
+}
+
+/** Close the pool during graceful shutdown. */
+export async function closePool(): Promise<void> {
+  await pool.end()
 }

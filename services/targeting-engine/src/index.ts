@@ -10,8 +10,11 @@ import { randomUUID } from 'crypto'
 import express, { type Express, type Request, type Response } from 'express'
 import type { AssetRepurposedEvent, TargetingReadyEvent } from '@postpilot/events'
 import type { Platform } from '@postpilot/types'
-import { subscribe, publishEvent, startConsuming } from './messageBus.js'
-import { upsertHashtagSuggestions, getHashtagSuggestions, getChannel, getPost } from './db.js'
+import { subscribe, publishEvent, startConsuming, disconnect } from './messageBus.js'
+import { upsertHashtagSuggestions, getHashtagSuggestions, getChannel, getPost, pingDatabase,
+  closePool,
+} from './db.js'
+import { pingRedis, closeHealthRedis } from '@postpilot/queue'
 import { generateHashtagSuggestions } from './hashtagGeneration.js'
 import { generateTimingRecommendations } from './timingRecommendation.js'
 import { getTrends } from './trendAnalysis.js'
@@ -239,21 +242,34 @@ app.get('/targeting/prediction', async (req: Request, res: Response) => {
 
 // ─── Health check ─────────────────────────────────────────────────────────
 
+// ─── Readiness check ─────────────────────────────────────────────────────
+// Verifies the service can reach its database (Cloud Run readiness probe).
+app.get('/ready', async (_req: Request, res: Response) => {
+  try {
+    await pingDatabase()
+    await pingRedis()
+    res.json({ status: 'ready', service: 'targeting-engine' })
+  } catch {
+    res.status(503).json({ status: 'not_ready', service: 'targeting-engine' })
+  }
+})
+
 app.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'targeting-engine', uptime: process.uptime() })
 })
 
-const PORT = Number(process.env.PORT ?? 8080)
+let httpServer: import('http').Server | undefined
+
+const PORT = Number(process.env.PORT ?? 3006)
+
+async function startApplication() {
+  await initializeMessageBus()
+  httpServer = app.listen(PORT, () => {
+    logger.info(`[targeting-engine] listening on port ${PORT}`)
+  })
+}
 
 if (process.env.NODE_ENV !== 'test') {
-
-  async function startApplication() {
-    await initializeMessageBus()
-    app.listen(PORT, () => {
-      logger.info(`[targeting-engine] listening on port ${PORT}`)
-    })
-  }
-
   startApplication().catch((err) => {
     logger.error(
       { err: err instanceof Error ? err : new Error(String(err)) },
@@ -265,4 +281,41 @@ if (process.env.NODE_ENV !== 'test') {
 
 logger.info('[targeting-engine] started, listening for asset.repurposed events')
 
-export { app }
+export { app, initializeMessageBus }
+
+// ─── Graceful shutdown ─────────────────────────────────────────────────────
+// Cloud Run sends SIGTERM before killing the instance. Stop accepting
+// requests, release the DB pool, then exit (forced after 10s).
+if (process.env.NODE_ENV !== 'test') {
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info(`[${signal}] received, shutting down`)
+    const forceExit = setTimeout(() => process.exit(1), 10_000)
+    forceExit.unref()
+
+    try {
+      await disconnect()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to drain message bus',
+      )
+    }
+    await closeHealthRedis().catch(() => undefined)
+
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
+    }
+    try {
+      await closePool()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to close resources',
+      )
+    }
+    process.exit(0)
+  }
+
+  process.once('SIGTERM', () => void shutdown('SIGTERM'))
+  process.once('SIGINT', () => void shutdown('SIGINT'))
+}

@@ -8,18 +8,21 @@ const logger = createLogger('analytics-engine')
 
 import express, { type Express } from 'express'
 import type { Request, Response } from 'express'
-import type { PostMetrics } from '@postpilot/types'
-import { handlePostPublished, runIngestionJob, scheduleMetricIngestion } from './metricIngestion.js'
-import { generateInsight, computeChannelAverage } from './insightGeneration.js'
+import type { Platform, PostMetrics } from '@postpilot/types'
+import type { PostPublishedEvent } from '@postpilot/events'
+import { handlePostPublished } from './metricIngestion.js'
 import { generateDoMoreLikeThis } from './recommendations.js'
+import { subscribe, startConsuming, disconnect } from './messageBus.js'
 import {
-  getPostById,
-  getChannelById,
   getMetricsByPostId,
   getMetricsByCreatorAndRange,
   getPublishedPostsByCreator,
   getInsightByPostId,
+  insertPostMetrics,
+  pingDatabase,
+  closePool,
 } from './db.js'
+import { pingRedis, closeHealthRedis } from '@postpilot/queue'
 
 const app: Express = express()
 app.use(express.json())
@@ -51,7 +54,12 @@ app.post('/events', async (req: Request, res: Response) => {
 app.get('/analytics/dashboard', async (req: Request, res: Response) => {
   const { creator_id, range } = req.query as Record<string, string>
 
-  if (!creator_id) {
+  // The gateway forwards the authenticated creator id; query is a fallback.
+  const headerCreatorId = req.headers['x-creator-id']
+  const resolvedCreatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : creator_id
+
+  if (!resolvedCreatorId) {
     return res.status(422).json({ error: 'creator_id is required' })
   }
 
@@ -63,19 +71,21 @@ app.get('/analytics/dashboard', async (req: Request, res: Response) => {
   const days = parseInt(range, 10)
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
 
-  const posts = await getPublishedPostsByCreator(creator_id, since)
-  const metrics = await getMetricsByCreatorAndRange(creator_id, since)
+  const posts = await getPublishedPostsByCreator(resolvedCreatorId, since)
+  const metrics = await getMetricsByCreatorAndRange(resolvedCreatorId, since)
 
   // Aggregate across all channels — null fields excluded per Req 5.6
   const aggregate = aggregateMetrics(metrics)
 
   return res.status(200).json({
-    creator_id,
+    creator_id: resolvedCreatorId,
     range_days: days,
     since: since.toISOString(),
     post_count: posts.length,
     metrics_count: metrics.length,
     aggregate,
+    series: buildDailySeries(metrics),
+    by_platform: buildPlatformBreakdown(metrics),
   })
 })
 
@@ -110,6 +120,55 @@ app.get('/analytics/channels/:channelId/recommendation', async (req: Request, re
     return res.status(404).json({ error: 'Not enough published posts to generate a recommendation' })
   }
   return res.status(200).json({ channel_id: channelId, recommendation })
+})
+
+// ─── POST /analytics/metrics — direct metric ingestion ────────────────────────
+// Accepts metric data directly (not just via post.published event).
+// Requirement: 5.1, 5.6
+
+const VALID_PLATFORMS = new Set(['tiktok', 'instagram', 'youtube', 'linkedin', 'facebook'])
+
+app.post('/analytics/metrics', async (req: Request, res: Response) => {
+  const { post_id, platform, views, likes, comments, shares, watch_time_seconds, engagement_rate } = req.body as {
+    post_id?: string
+    platform?: string
+    views?: number
+    likes?: number
+    comments?: number
+    shares?: number
+    watch_time_seconds?: number
+    engagement_rate?: number
+  }
+
+  if (!post_id) {
+    return res.status(400).json({ error: 'post_id is required' })
+  }
+
+  if (!platform || !VALID_PLATFORMS.has(platform)) {
+    return res.status(400).json({ error: 'platform must be one of: tiktok, instagram, youtube, linkedin, facebook' })
+  }
+
+  // Idempotency: skip if metrics already exist for this post
+  const existing = await getMetricsByPostId(post_id)
+  if (existing) {
+    return res.status(409).json({ error: 'Metrics already exist for this post' })
+  }
+
+  const metrics: PostMetrics = {
+    id: crypto.randomUUID(),
+    post_id,
+    platform: platform as Platform,
+    ingested_at: new Date(),
+    views,
+    likes,
+    comments,
+    shares,
+    watch_time_seconds,
+    engagement_rate,
+  }
+
+  const saved = await insertPostMetrics(metrics)
+  return res.status(201).json(saved)
 })
 
 // ─── Aggregation helper ───────────────────────────────────────────────────────
@@ -150,7 +209,95 @@ function aggregateMetrics(metrics: PostMetrics[]): Record<string, number | null>
   }
 }
 
+/** Bucket metrics by ingestion day, aggregating each day. */
+function buildDailySeries(metrics: PostMetrics[]): Array<{
+  date: string
+  views: number | null
+  likes: number | null
+  comments: number | null
+  shares: number | null
+  engagement_rate: number | null
+}> {
+  const buckets = new Map<string, PostMetrics[]>()
+
+  for (const m of metrics) {
+    const ingested = m.ingested_at instanceof Date ? m.ingested_at : new Date(m.ingested_at)
+    const date = ingested.toISOString().slice(0, 10)
+    const list = buckets.get(date) ?? []
+    list.push(m)
+    buckets.set(date, list)
+  }
+
+  return Array.from(buckets.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, list]) => {
+      const agg = aggregateMetrics(list)
+      return {
+        date,
+        views: agg.total_views,
+        likes: agg.total_likes,
+        comments: agg.total_comments,
+        shares: agg.total_shares,
+        engagement_rate: agg.avg_engagement_rate,
+      }
+    })
+}
+
+/** Aggregate metrics per platform for the dashboard breakdown. */
+function buildPlatformBreakdown(metrics: PostMetrics[]): Array<{
+  platform: Platform
+  views: number | null
+  likes: number | null
+  comments: number | null
+  shares: number | null
+  watch_time_seconds: number | null
+  engagement_rate: number | null
+}> {
+  const byPlatform = new Map<Platform, PostMetrics[]>()
+  for (const m of metrics) {
+    const list = byPlatform.get(m.platform) ?? []
+    list.push(m)
+    byPlatform.set(m.platform, list)
+  }
+
+  return Array.from(byPlatform.entries()).map(([platform, list]) => {
+    const agg = aggregateMetrics(list)
+    return {
+      platform,
+      views: agg.total_views,
+      likes: agg.total_likes,
+      comments: agg.total_comments,
+      shares: agg.total_shares,
+      watch_time_seconds: agg.avg_watch_time_seconds,
+      engagement_rate: agg.avg_engagement_rate,
+    }
+  })
+}
+
+// ─── Message bus consumer ─────────────────────────────────────────────────
+// Consumes post.published events and schedules metric ingestion.
+
+async function initializeMessageBus(): Promise<void> {
+  await startConsuming()
+
+  subscribe<PostPublishedEvent>('post.published', async (event) => {
+    handlePostPublished(event.payload)
+  })
+}
+
 // ─── Health check ─────────────────────────────────────────────────────────
+
+// ─── Readiness check ─────────────────────────────────────────────────────
+// Verifies the service can reach its database (Cloud Run readiness probe).
+app.get('/ready', async (_req: Request, res: Response) => {
+  try {
+    await pingDatabase()
+    await pingRedis()
+    res.json({ status: 'ready', service: 'analytics-engine' })
+  } catch {
+    res.status(503).json({ status: 'not_ready', service: 'analytics-engine' })
+  }
+})
 
 app.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'analytics-engine', uptime: process.uptime() })
@@ -158,12 +305,58 @@ app.get('/health', (_req: Request, res: Response) => {
 
 // ─── Start server ─────────────────────────────────────────────────────────────
 
-const PORT = process.env.PORT ?? 3006
+let httpServer: import('http').Server | undefined
+
+const PORT = process.env.PORT ?? 3007
 
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(PORT, () => {
+  httpServer = app.listen(PORT, () => {
     logger.info(`[analytics-engine] listening on port ${PORT}`)
+  })
+
+  initializeMessageBus().catch((err) => {
+    logger.error(
+      { err: err instanceof Error ? err : new Error(String(err)) },
+      '[analytics-engine] failed to start message bus consumer',
+    )
   })
 }
 
 export { app }
+
+// ─── Graceful shutdown ─────────────────────────────────────────────────────
+// Cloud Run sends SIGTERM before killing the instance. Stop accepting
+// requests, release the DB pool, then exit (forced after 10s).
+if (process.env.NODE_ENV !== 'test') {
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info(`[${signal}] received, shutting down`)
+    const forceExit = setTimeout(() => process.exit(1), 10_000)
+    forceExit.unref()
+
+    try {
+      await disconnect()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to drain message bus',
+      )
+    }
+    await closeHealthRedis().catch(() => undefined)
+
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
+    }
+    try {
+      await closePool()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to close resources',
+      )
+    }
+    process.exit(0)
+  }
+
+  process.once('SIGTERM', () => void shutdown('SIGTERM'))
+  process.once('SIGINT', () => void shutdown('SIGINT'))
+}

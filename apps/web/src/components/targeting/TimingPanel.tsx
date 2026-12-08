@@ -5,9 +5,10 @@ import { getTiming, targetingKeys } from '@/lib/api/targeting'
 
 interface TimingPanelProps {
   channelId: string
+  onApplySlot?: (scheduledAtIso: string) => void
 }
 
-export function TimingPanel({ channelId }: TimingPanelProps) {
+export function TimingPanel({ channelId, onApplySlot }: TimingPanelProps) {
   const { data, isLoading, isError } = useQuery({
     queryKey: targetingKeys.timing(channelId),
     queryFn: () => getTiming(channelId),
@@ -56,6 +57,15 @@ export function TimingPanel({ channelId }: TimingPanelProps) {
             <span className="text-xs text-gray-500">
               Score: {slot.predicted_engagement_score}
             </span>
+            {onApplySlot && (
+              <button
+                type="button"
+                onClick={() => onApplySlot(slot.scheduled_at)}
+                className="rounded border border-indigo-300 px-2 py-0.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50"
+              >
+                Use
+              </button>
+            )}
           </div>
         ))}
       </div>

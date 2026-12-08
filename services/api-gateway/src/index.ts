@@ -1,4 +1,4 @@
-import { createLogger, requestIdMiddleware, REQUEST_ID_HEADER } from '@postpilot/logger'
+import { createLogger, requestIdMiddleware } from '@postpilot/logger'
 const logger = createLogger('api-gateway')
 
 // API Gateway — Express HTTP server
@@ -6,12 +6,25 @@ const logger = createLogger('api-gateway')
 
 import http from 'http'
 import express, { Express, type Request, type Response, type NextFunction } from 'express'
+import cors from 'cors'
 import rateLimit from 'express-rate-limit'
 import { createProxyMiddleware } from 'http-proxy-middleware'
 import jwt from 'jsonwebtoken'
 import type { IncomingMessage } from 'http'
 
 const app: Express = express()
+
+// ─── CORS ─────────────────────────────────────────────────────────────────
+// The web app calls this API from a different origin. In production set
+// CORS_ORIGIN to the web URL (comma-separated list allowed).
+const corsOrigin = process.env.CORS_ORIGIN
+app.use(
+  cors({
+    origin: corsOrigin ? corsOrigin.split(',').map((o) => o.trim()) : true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  }),
+)
 
 // ─── Request ID — generate and forward to all downstream services ──────────
 // Must be first so all subsequent middleware and proxies see the header.
@@ -27,13 +40,24 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 const SERVICES = {
   asset: process.env.ASSET_SERVICE_URL ?? 'http://localhost:3001',
   auth: process.env.AUTH_SERVICE_URL ?? 'http://localhost:3004',
-  publishing: process.env.PUBLISHING_SERVICE_URL ?? 'http://localhost:3002',
-  analytics: process.env.ANALYTICS_SERVICE_URL ?? 'http://localhost:3003',
-  targeting: process.env.TARGETING_SERVICE_URL ?? 'http://localhost:3005',
-  notification: process.env.NOTIFICATION_SERVICE_URL ?? 'http://localhost:3006',
+  publishing: process.env.PUBLISHING_SERVICE_URL ?? 'http://localhost:3005',
+  analytics: process.env.ANALYTICS_SERVICE_URL ?? 'http://localhost:3007',
+  targeting: process.env.TARGETING_SERVICE_URL ?? 'http://localhost:3006',
+  notification: process.env.NOTIFICATION_SERVICE_URL ?? 'http://localhost:3008',
 }
 
-const JWT_SECRET = process.env.JWT_SECRET ?? 'postpilot-dev-secret'
+// ─── Secrets ──────────────────────────────────────────────────────────────
+// Fail fast in production instead of silently using a development default.
+function requiredSecret(name: string, devFallback: string): string {
+  const value = process.env[name]
+  if (value) return value
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(`${name} must be set in production`)
+  }
+  return devFallback
+}
+
+const JWT_SECRET = requiredSecret('JWT_SECRET', 'postpilot-dev-secret')
 
 // ─── JWT payload shape ─────────────────────────────────────────────────────
 interface JwtPayload {
@@ -45,6 +69,8 @@ interface JwtPayload {
 
 // Extend Express Request to carry the decoded creator
 declare global {
+  // Module augmentation requires a namespace declaration.
+  // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
       creator?: JwtPayload
@@ -64,6 +90,9 @@ function requireAuth(req: Request, res: Response, next: NextFunction): void {
   try {
     const payload = jwt.verify(token, JWT_SECRET) as JwtPayload
     req.creator = payload
+    // Forward the authenticated identity to downstream services. Overwrite any
+    // client-supplied value so it cannot be spoofed through the gateway.
+    req.headers['x-creator-id'] = payload.creator_id
     next()
   } catch {
     res.status(401).json({ error: 'Invalid or expired JWT' })
@@ -85,10 +114,13 @@ const creatorRateLimit = rateLimit({
 })
 
 // ─── Proxy factory ─────────────────────────────────────────────────────────
-function proxy(target: string) {
+// Express strips the mount path before the middleware runs, so it is
+// restored here to keep downstream routes like /assets/:id intact.
+function proxy(target: string, mountPath?: string) {
   return createProxyMiddleware({
     target,
     changeOrigin: true,
+    ...(mountPath ? { pathRewrite: (path: string) => mountPath + path } : {}),
     on: {
       error: (_err, _req, res) => {
         (res as Response).status(502).json({ error: 'Upstream service unavailable' })
@@ -120,9 +152,20 @@ function validateWsToken(req: IncomingMessage): boolean {
 }
 
 // ─── Public routes (no JWT required) ──────────────────────────────────────
-// OAuth connect/callback are redirects — the browser follows them directly.
-app.use('/auth/:platform/connect', proxy(SERVICES.auth))
-app.use('/auth/:platform/callback', proxy(SERVICES.auth))
+// The proxy is mounted at /auth so the path suffix is forwarded intact.
+// Only auth endpoints that must work before a session exists are allowed
+// through here; everything else falls through to requireAuth below.
+const authProxy = proxy(SERVICES.auth, '/auth')
+const PUBLIC_AUTH_PATTERN =
+  /^\/(signup|login|forgot-password|reset-password|verify-email|resend-verification)$|^\/[^/]+\/(connect|callback)$/
+
+app.use('/auth', (req: Request, res: Response, next: NextFunction) => {
+  if (PUBLIC_AUTH_PATTERN.test(req.path)) {
+    authProxy(req, res, next)
+    return
+  }
+  next()
+})
 
 // Health check — unauthenticated, used by Cloud Run health checks
 app.get('/health', (_req: Request, res: Response) => {
@@ -133,14 +176,14 @@ app.get('/health', (_req: Request, res: Response) => {
 app.use(requireAuth)
 app.use(creatorRateLimit)
 
-app.use('/assets', proxy(SERVICES.asset))
-app.use('/auth', proxy(SERVICES.auth))
-app.use('/channels', proxy(SERVICES.auth))
-app.use('/posts', proxy(SERVICES.publishing))
-app.use('/batches', proxy(SERVICES.publishing))
-app.use('/analytics', proxy(SERVICES.analytics))
-app.use('/targeting', proxy(SERVICES.targeting))
-app.use('/notifications', proxy(SERVICES.notification))
+app.use('/assets', proxy(SERVICES.asset, '/assets'))
+app.use('/auth', authProxy)
+app.use('/channels', proxy(SERVICES.auth, '/channels'))
+app.use('/posts', proxy(SERVICES.publishing, '/posts'))
+app.use('/batches', proxy(SERVICES.publishing, '/batches'))
+app.use('/analytics', proxy(SERVICES.analytics, '/analytics'))
+app.use('/targeting', proxy(SERVICES.targeting, '/targeting'))
+app.use('/notifications', proxy(SERVICES.notification, '/notifications'))
 
 // ─── 404 fallback ──────────────────────────────────────────────────────────
 app.use((_req: Request, res: Response) => {
@@ -184,6 +227,16 @@ if (process.env.NODE_ENV !== 'test') {
   server.listen(PORT, () => {
     logger.info(`[api-gateway] listening on port ${PORT}`)
   })
+
+  // Graceful shutdown for Cloud Run / container orchestration.
+  const shutdown = (signal: string) => {
+    logger.info(`[${signal}] received, shutting down`)
+    const forceExit = setTimeout(() => process.exit(1), 10_000)
+    forceExit.unref()
+    server.close(() => process.exit(0))
+  }
+  process.once('SIGTERM', () => shutdown('SIGTERM'))
+  process.once('SIGINT', () => shutdown('SIGINT'))
 }
 
 export { app, server }

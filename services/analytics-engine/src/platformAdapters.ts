@@ -23,7 +23,7 @@ export interface AnalyticsAdapter {
 // ─── Per-platform stubs ───────────────────────────────────────────────────────
 
 class TikTokAnalyticsAdapter implements AnalyticsAdapter {
-  async getMetrics(post: Post, channel: Channel, tokens: OAuthTokens): Promise<PlatformMetrics> {
+  async getMetrics(post: Post, _channel: Channel, _tokens: OAuthTokens): Promise<PlatformMetrics> {
     // Production: GET https://open-api.tiktok.com/video/query/
     logger.info(`[analytics-engine] TikTok getMetrics: post=${post.id}`)
     return { views: undefined, likes: undefined, comments: undefined, shares: undefined, watch_time_seconds: undefined, engagement_rate: undefined }
@@ -31,7 +31,7 @@ class TikTokAnalyticsAdapter implements AnalyticsAdapter {
 }
 
 class InstagramAnalyticsAdapter implements AnalyticsAdapter {
-  async getMetrics(post: Post, channel: Channel, tokens: OAuthTokens): Promise<PlatformMetrics> {
+  async getMetrics(post: Post, _channel: Channel, _tokens: OAuthTokens): Promise<PlatformMetrics> {
     // Production: GET https://graph.facebook.com/v18.0/{media-id}/insights
     logger.info(`[analytics-engine] Instagram getMetrics: post=${post.id}`)
     return { views: undefined, likes: undefined, comments: undefined, shares: undefined, engagement_rate: undefined }
@@ -39,7 +39,7 @@ class InstagramAnalyticsAdapter implements AnalyticsAdapter {
 }
 
 class YouTubeAnalyticsAdapter implements AnalyticsAdapter {
-  async getMetrics(post: Post, channel: Channel, tokens: OAuthTokens): Promise<PlatformMetrics> {
+  async getMetrics(post: Post, _channel: Channel, _tokens: OAuthTokens): Promise<PlatformMetrics> {
     // Production: GET https://www.googleapis.com/youtube/v3/videos?part=statistics
     logger.info(`[analytics-engine] YouTube getMetrics: post=${post.id}`)
     return { views: undefined, likes: undefined, comments: undefined, watch_time_seconds: undefined, engagement_rate: undefined }
@@ -47,7 +47,7 @@ class YouTubeAnalyticsAdapter implements AnalyticsAdapter {
 }
 
 class LinkedInAnalyticsAdapter implements AnalyticsAdapter {
-  async getMetrics(post: Post, channel: Channel, tokens: OAuthTokens): Promise<PlatformMetrics> {
+  async getMetrics(post: Post, _channel: Channel, _tokens: OAuthTokens): Promise<PlatformMetrics> {
     // Production: GET https://api.linkedin.com/v2/organizationalEntityShareStatistics
     logger.info(`[analytics-engine] LinkedIn getMetrics: post=${post.id}`)
     return { views: undefined, likes: undefined, comments: undefined, shares: undefined, engagement_rate: undefined }
@@ -55,7 +55,7 @@ class LinkedInAnalyticsAdapter implements AnalyticsAdapter {
 }
 
 class FacebookAnalyticsAdapter implements AnalyticsAdapter {
-  async getMetrics(post: Post, channel: Channel, tokens: OAuthTokens): Promise<PlatformMetrics> {
+  async getMetrics(post: Post, _channel: Channel, _tokens: OAuthTokens): Promise<PlatformMetrics> {
     // Production: GET https://graph.facebook.com/v18.0/{post-id}/insights
     logger.info(`[analytics-engine] Facebook getMetrics: post=${post.id}`)
     return { views: undefined, likes: undefined, comments: undefined, shares: undefined, engagement_rate: undefined }

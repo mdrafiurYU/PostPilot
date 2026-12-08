@@ -23,6 +23,58 @@ export type NotificationType =
   | 'reauth_required'
 export type NotificationChannel = 'in_app' | 'push' | 'email'
 
+export interface NotificationPreferences {
+  creator_id: string
+  in_app: boolean
+  push: boolean
+  email: boolean
+  muted_types: NotificationType[]
+}
+
+export async function getNotificationPreferences(
+  creatorId: string,
+): Promise<NotificationPreferences> {
+  const result = await pool.query('SELECT * FROM notification_preferences WHERE creator_id = $1', [
+    creatorId,
+  ])
+  const row = result.rows[0]
+  if (!row) {
+    return { creator_id: creatorId, in_app: true, push: true, email: true, muted_types: [] }
+  }
+  return {
+    creator_id: row.creator_id as string,
+    in_app: row.in_app as boolean,
+    push: row.push as boolean,
+    email: row.email as boolean,
+    muted_types: (row.muted_types as NotificationType[]) ?? [],
+  }
+}
+
+export async function upsertNotificationPreferences(
+  prefs: NotificationPreferences,
+): Promise<NotificationPreferences> {
+  const result = await pool.query(
+    `INSERT INTO notification_preferences (creator_id, in_app, push, email, muted_types, updated_at)
+     VALUES ($1, $2, $3, $4, $5, NOW())
+     ON CONFLICT (creator_id) DO UPDATE SET
+       in_app = EXCLUDED.in_app,
+       push = EXCLUDED.push,
+       email = EXCLUDED.email,
+       muted_types = EXCLUDED.muted_types,
+       updated_at = NOW()
+     RETURNING *`,
+    [prefs.creator_id, prefs.in_app, prefs.push, prefs.email, prefs.muted_types],
+  )
+  const row = result.rows[0]
+  return {
+    creator_id: row.creator_id as string,
+    in_app: row.in_app as boolean,
+    push: row.push as boolean,
+    email: row.email as boolean,
+    muted_types: (row.muted_types as NotificationType[]) ?? [],
+  }
+}
+
 export interface Notification {
   id: string
   creator_id: string
@@ -79,4 +131,38 @@ export async function getNotificationsByCreator(creatorId: string): Promise<Noti
 
 export async function markNotificationRead(id: string): Promise<void> {
   await pool.query('UPDATE notifications SET read = true WHERE id = $1', [id])
+}
+
+/** Marks every unread notification for a creator as read. Returns the count. */
+export async function markAllNotificationsRead(creatorId: string): Promise<number> {
+  const result = await pool.query(
+    'UPDATE notifications SET read = true WHERE creator_id = $1 AND read = false',
+    [creatorId],
+  )
+  return result.rowCount ?? 0
+}
+
+// ─── Creator lookups ─────────────────────────────────────────────────────────
+// Events don't always carry creatorId, so resolve it from the owning resource.
+
+export async function getCreatorIdForPost(postId: string): Promise<string | null> {
+  const result = await pool.query('SELECT creator_id FROM posts WHERE id = $1', [postId])
+  return (result.rows[0]?.creator_id as string | undefined) ?? null
+}
+
+export async function getCreatorIdForAsset(assetId: string): Promise<string | null> {
+  const result = await pool.query('SELECT creator_id FROM assets WHERE id = $1', [assetId])
+  return (result.rows[0]?.creator_id as string | undefined) ?? null
+}
+
+// ─── Health / shutdown helpers ──────────────────────────────────────────────
+
+/** Readiness probe: verifies the database connection works. */
+export async function pingDatabase(): Promise<void> {
+  await pool.query('SELECT 1')
+}
+
+/** Close the pool during graceful shutdown. */
+export async function closePool(): Promise<void> {
+  await pool.end()
 }

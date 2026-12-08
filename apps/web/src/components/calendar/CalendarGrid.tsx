@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import type { Post } from '@/types'
 import { canCancelOrReschedule } from '@/lib/posts'
 
@@ -15,6 +16,8 @@ interface CalendarGridProps {
   isLoading: boolean
   onCancelPost: (postId: string) => void
   onReschedulePost: (postId: string, newDate: string) => void
+  onRetryPost: (postId: string) => void
+  onSelectPost: (post: EnrichedPost) => void
 }
 
 function groupByDate(posts: EnrichedPost[]): Record<string, EnrichedPost[]> {
@@ -31,10 +34,14 @@ function PostCard({
   post,
   onCancelPost,
   onReschedulePost,
+  onRetryPost,
+  onSelectPost,
 }: {
   post: EnrichedPost
   onCancelPost: (id: string) => void
   onReschedulePost: (id: string, newDate: string) => void
+  onRetryPost: (id: string) => void
+  onSelectPost: (post: EnrichedPost) => void
 }) {
   const [rescheduleDate, setRescheduleDate] = useState('')
   const actionable = canCancelOrReschedule(post.status)
@@ -45,13 +52,38 @@ function PostCard({
         <span className="text-sm font-medium">
           {post.channel?.platform_username ?? post.channel_id}
         </span>
-        <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100">{post.status}</span>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => onSelectPost(post)}
+            className="text-xs text-gray-600 hover:underline"
+          >
+            Details
+          </button>
+          <Link
+            href={`/analytics/posts/${post.id}`}
+            className="text-xs text-indigo-600 hover:underline"
+          >
+            Analytics
+          </Link>
+          <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100">{post.status}</span>
+        </div>
       </div>
       <p className="text-sm text-gray-700">
         {(post.caption ?? '').length > 80
           ? (post.caption ?? '').slice(0, 80) + '…'
           : (post.caption ?? '')}
       </p>
+      {post.status === 'failed' && (
+        <div className="flex items-center gap-2">
+          {post.last_error && <span className="text-xs text-red-500">{post.last_error}</span>}
+          <button
+            onClick={() => onRetryPost(post.id)}
+            className="text-xs px-2 py-1 rounded border border-amber-300 text-amber-700 hover:bg-amber-50"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {actionable && (
         <div className="flex flex-wrap gap-2 items-center">
           <button
@@ -84,6 +116,8 @@ export default function CalendarGrid({
   isLoading,
   onCancelPost,
   onReschedulePost,
+  onRetryPost,
+  onSelectPost,
 }: CalendarGridProps) {
   if (isLoading) {
     return (
@@ -114,6 +148,8 @@ export default function CalendarGrid({
                 post={post}
                 onCancelPost={onCancelPost}
                 onReschedulePost={onReschedulePost}
+                onRetryPost={onRetryPost}
+                onSelectPost={onSelectPost}
               />
             ))}
           </div>

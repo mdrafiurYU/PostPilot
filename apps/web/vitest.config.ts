@@ -12,6 +12,13 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
+      // Regression floor (current: ~28% lines / ~43% functions / ~64% branches)
+      thresholds: {
+        statements: 25,
+        lines: 25,
+        functions: 40,
+        branches: 60,
+      },
     },
   },
   resolve: {

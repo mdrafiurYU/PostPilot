@@ -2,6 +2,19 @@
 
 export type Platform = 'tiktok' | 'instagram' | 'youtube' | 'linkedin' | 'facebook'
 
+// ─── User ──────────────────────────────────────────────────────────────────
+
+export interface UserProfile {
+  id: string
+  email: string
+  name: string | null
+  avatar_url?: string | null
+  email_verified: boolean
+  email_verified_at?: Date | null
+  created_at: Date
+  updated_at: Date
+}
+
 export type AssetStatus =
   | 'uploading'
   | 'uploaded'
@@ -109,6 +122,7 @@ export interface Post {
   platform_post_id?: string
   status: PostStatus
   retry_count: number
+  next_retry_at?: Date | null
   last_error?: string
   created_at: Date
   updated_at: Date
@@ -170,4 +184,81 @@ export interface PerformancePrediction {
   confidence: 'low' | 'medium' | 'high'
   data_source: 'channel_history' | 'platform_benchmarks'
   generated_at: Date
+}
+
+// ─── Notification ──────────────────────────────────────────────────────────
+
+export type NotificationType =
+  | 'asset_ready'
+  | 'asset_failed'
+  | 'post_published'
+  | 'post_failed'
+  | 'token_expired'
+  | 'quality_shortfall'
+
+export type NotificationResourceType = 'asset' | 'post' | 'channel'
+
+export interface NotificationMessage {
+  id: string
+  type: NotificationType
+  message: string
+  resource_type?: NotificationResourceType
+  resource_id?: string
+  created_at: string // ISO-8601
+  read: boolean
+}
+
+// ─── Analytics ─────────────────────────────────────────────────────────────
+
+export type AnalyticsRange = '7d' | '30d' | '90d'
+
+/** One day of aggregated metrics, used for dashboard charts. */
+export interface DashboardSeriesPoint {
+  date: string // YYYY-MM-DD
+  views: number | null
+  likes: number | null
+  comments: number | null
+  shares: number | null
+  engagement_rate: number | null
+}
+
+/** Aggregated metrics for a single platform. */
+export interface PlatformMetricsSummary {
+  platform: Platform
+  views: number | null
+  likes: number | null
+  comments: number | null
+  shares: number | null
+  watch_time_seconds: number | null
+  engagement_rate: number | null
+}
+
+export interface DashboardMetrics {
+  views: number | null
+  likes: number | null
+  comments: number | null
+  shares: number | null
+  watch_time_seconds: number | null
+  engagement_rate: number | null
+  date_range: AnalyticsRange
+  series?: DashboardSeriesPoint[]
+  by_platform?: PlatformMetricsSummary[]
+}
+
+// ─── Targeting ─────────────────────────────────────────────────────────────
+
+export interface TimingSlot {
+  scheduled_at: string // ISO 8601
+  predicted_engagement_score: number // 0–100
+  rank: number
+  data_source: 'channel_history' | 'platform_benchmarks'
+}
+
+export interface TrendItem {
+  title: string
+  platform: Platform
+  category: string
+  rank: number
+  trend_score: number // 0–100
+  type: 'topic' | 'audio_track'
 }

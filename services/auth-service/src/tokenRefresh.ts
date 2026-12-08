@@ -5,7 +5,7 @@ const logger = createLogger('auth-service')
 
 import type { Channel } from '@postpilot/types'
 import { getTokens, storeTokens } from './vault.js'
-import { getOAuthConfig } from './platformAdapters.js'
+import { getOAuthConfig, refreshOAuthToken } from './platformAdapters.js'
 import {
   getChannelsExpiringBefore,
   updateChannelTokenExpiry,
@@ -13,41 +13,6 @@ import {
   suspendPostsByChannel,
 } from './db.js'
 import { publishEvent } from './messageBus.js'
-
-// Stub: exchange a refresh token for new tokens via the platform's token endpoint.
-// Replace with real HTTP call in production.
-async function callPlatformRefresh(
-  tokenUrl: string,
-  clientId: string,
-  clientSecret: string,
-  refreshToken: string,
-): Promise<{ access_token: string; expires_in: number } | { error: 401 | 403 }> {
-  // In dev/test, simulate a successful refresh
-  if (process.env.NODE_ENV === 'test' || process.env.STUB_OAUTH === 'true') {
-    return {
-      access_token: `stub_access_${Date.now()}`,
-      expires_in: 3600,
-    }
-  }
-
-  // Production: real HTTP call
-  // const response = await fetch(tokenUrl, {
-  //   method: 'POST',
-  //   headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-  //   body: new URLSearchParams({
-  //     grant_type: 'refresh_token',
-  //     refresh_token: refreshToken,
-  //     client_id: clientId,
-  //     client_secret: clientSecret,
-  //   }),
-  // })
-  // if (response.status === 401 || response.status === 403) return { error: response.status }
-  // const data = await response.json()
-  // return { access_token: data.access_token, expires_in: data.expires_in }
-
-  logger.warn('[tokenRefresh] STUB_OAUTH not set — skipping real refresh call')
-  return { access_token: `stub_access_${Date.now()}`, expires_in: 3600 }
-}
 
 export async function handleRefreshFailure(channel: Channel): Promise<void> {
   // Set channel status to token_expired
@@ -77,12 +42,7 @@ export async function refreshAccessToken(channel: Channel): Promise<void> {
   const config = getOAuthConfig(channel.platform)
   const tokens = await getTokens(channel.token_vault_key)
 
-  const result = await callPlatformRefresh(
-    config.tokenUrl,
-    config.clientId,
-    config.clientSecret,
-    tokens.refresh_token,
-  )
+  const result = await refreshOAuthToken(channel.platform, config, tokens.refresh_token)
 
   if ('error' in result) {
     // 401/403 means the refresh token is revoked or expired
@@ -93,7 +53,7 @@ export async function refreshAccessToken(channel: Channel): Promise<void> {
   const newExpiresAt = Date.now() + result.expires_in * 1000
   await storeTokens(channel.token_vault_key, {
     access_token: result.access_token,
-    refresh_token: tokens.refresh_token, // refresh token unchanged unless platform rotates it
+    refresh_token: result.refresh_token ?? tokens.refresh_token, // preserve unless platform rotates it
     expires_at: newExpiresAt,
   })
 

@@ -6,7 +6,7 @@ const logger = createLogger('analytics-engine')
 // Requirements: 5.4
 
 import type { Post, PostMetrics } from '@postpilot/types'
-import { getPublishedPostsByChannel, getMetricsByPostId, getInsightByPostId } from './db.js'
+import { getPublishedPostsByChannel, getMetricsByPostIds } from './db.js'
 
 // ─── LLM stub ─────────────────────────────────────────────────────────────────
 // Production: calls Groq llama-3.3-70b-versatile for recommendation generation.
@@ -90,12 +90,10 @@ export async function generateDoMoreLikeThis(channelId: string): Promise<string 
   const allPosts = await getPublishedPostsByChannel(channelId)
   if (allPosts.length === 0) return null
 
-  // Build metrics map
+  // Build metrics map with a single batch query (avoids N+1)
   const metricsMap = new Map<string, PostMetrics>()
-  for (const post of allPosts) {
-    const m = await getMetricsByPostId(post.id)
-    if (m) metricsMap.set(post.id, m)
-  }
+  const metrics = await getMetricsByPostIds(allPosts.map((post) => post.id))
+  for (const m of metrics) metricsMap.set(m.post_id, m)
 
   const topPosts = identifyTopPerformers(allPosts, metricsMap)
   if (topPosts.length === 0) return null

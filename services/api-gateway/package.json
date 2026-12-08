@@ -10,14 +10,16 @@
   },
   "dependencies": {
     "@postpilot/events": "workspace:*",
+    "@postpilot/logger": "workspace:*",
     "@postpilot/types": "workspace:*",
+    "cors": "^2.8.6",
     "express": "^4.19.2",
     "express-rate-limit": "^7.3.1",
     "http-proxy-middleware": "^3.0.0",
-    "jsonwebtoken": "^9.0.2",
-    "@postpilot/logger": "workspace:*"
+    "jsonwebtoken": "^9.0.2"
   },
   "devDependencies": {
+    "@types/cors": "^2.8.19",
     "@types/express": "^4.17.21",
     "@types/jsonwebtoken": "^9.0.6",
     "@types/node": "^20.0.0",

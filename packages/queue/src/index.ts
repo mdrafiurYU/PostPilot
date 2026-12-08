@@ -216,7 +216,7 @@ export interface ConsumerOptions {
   maxRetries?: number
   /** Optional idempotency store for deduplication by eventId. */
   idempotencyStore?: IdempotencyStore
-  /** Concurrency — number of jobs processed in parallel per worker. Defaults to 1. */
+  /** Concurrency — number of jobs processed in parallel per worker. Defaults to QUEUE_CONCURRENCY or 1. */
   concurrency?: number
 }
 
@@ -236,7 +236,10 @@ export function createConsumer(
   const handlers = new Map<string, EventHandler>()
   const maxRetries = options.maxRetries ?? 3
   const idempotencyStore = options.idempotencyStore
-  const concurrency = options.concurrency ?? 1
+  // Per-service override via QUEUE_CONCURRENCY (CPU/IO-bound workers tune this).
+  const concurrency =
+    options.concurrency ??
+    Math.max(1, parseInt(process.env.QUEUE_CONCURRENCY ?? '1', 10) || 1)
   const workers: Worker[] = []
 
   return {
@@ -319,8 +322,39 @@ export function createConsumer(
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+// ─── Dependency health checks ─────────────────────────────────────────────
+
+let healthRedis: Redis | null = null
+
+/**
+ * Ping Redis for readiness probes. Uses a lazy shared connection so repeated
+ * probes don't open a new client each time.
+ */
+export async function pingRedis(redisUrl?: string): Promise<void> {
+  const url = redisUrl ?? process.env.REDIS_URL ?? 'redis://localhost:6379'
+  if (!healthRedis) {
+    healthRedis = new Redis(url, { lazyConnect: true, maxRetriesPerRequest: 1 })
+    // Avoid an unhandled 'error' event while Redis is down during a probe.
+    healthRedis.on('error', () => undefined)
+  }
+  try {
+    if (healthRedis.status === 'wait') {
+      await healthRedis.connect()
+    }
+    await healthRedis.ping()
+  } catch (err) {
+    healthRedis.disconnect()
+    healthRedis = null
+    throw err
+  }
+}
+
+/** Close the shared readiness connection during shutdown. */
+export async function closeHealthRedis(): Promise<void> {
+  if (healthRedis) {
+    healthRedis.disconnect()
+    healthRedis = null
+  }
 }
 
 // ─── Re-exports ────────────────────────────────────────────────────────────

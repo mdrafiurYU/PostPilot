@@ -49,6 +49,7 @@ vi.mock('../../services/compression-engine/src/messageBus.js', () => ({
 vi.mock('../../services/compression-engine/src/s3.js', () => ({
   uploadToS3: vi.fn().mockResolvedValue(undefined),
   uploadStringToS3: vi.fn().mockResolvedValue(undefined),
+  downloadFromS3: vi.fn().mockResolvedValue('/tmp/source.mp4'),
 }))
 
 vi.mock('../../services/compression-engine/src/vault.js', () => ({
@@ -104,6 +105,7 @@ vi.mock('../../services/transcoder/src/messageBus.js', () => ({
 
 vi.mock('../../services/transcoder/src/s3.js', () => ({
   uploadToS3: vi.fn().mockResolvedValue(undefined),
+  downloadFromS3: vi.fn().mockResolvedValue('/tmp/source.mp4'),
 }))
 
 vi.mock('../../services/transcoder/src/adaptationPipeline.js', () => ({

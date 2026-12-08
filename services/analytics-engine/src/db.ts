@@ -138,6 +138,13 @@ export async function getMetricsByPostId(postId: string): Promise<PostMetrics | 
   return rowToPostMetrics(result.rows[0])
 }
 
+/** Batch variant used by recommendation generation to avoid N+1 queries. */
+export async function getMetricsByPostIds(postIds: string[]): Promise<PostMetrics[]> {
+  if (postIds.length === 0) return []
+  const result = await pool.query('SELECT * FROM post_metrics WHERE post_id = ANY($1)', [postIds])
+  return result.rows.map(rowToPostMetrics)
+}
+
 export async function getMetricsByCreatorAndRange(
   creatorId: string,
   since: Date,
@@ -231,4 +238,16 @@ export async function getInsightByPostId(postId: string): Promise<Insight | null
     recommendation: row.recommendation as string | undefined,
     generated_at: row.generated_at as Date,
   }
+}
+
+// ─── Health / shutdown helpers ──────────────────────────────────────────────
+
+/** Readiness probe: verifies the database connection works. */
+export async function pingDatabase(): Promise<void> {
+  await pool.query('SELECT 1')
+}
+
+/** Close the pool during graceful shutdown. */
+export async function closePool(): Promise<void> {
+  await pool.end()
 }

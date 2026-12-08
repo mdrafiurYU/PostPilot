@@ -4,8 +4,6 @@ import { motion } from "framer-motion";
 import { 
   Play, 
   CheckCircle2, 
-  BarChart3, 
-  Share2, 
   Video, 
   Smartphone, 
   MessageSquare, 
@@ -32,8 +30,7 @@ export default function Home() {
         
         <div className="hidden md:flex items-center gap-8 text-sm text-gray-300 font-medium">
           <a href="#features" className="hover:text-white transition-colors">Features</a>
-          <a href="#solutions" className="hover:text-white transition-colors">Solutions</a>
-          <a href="#pricing" className="hover:text-white transition-colors">Pricing</a>
+          <a href="#how-it-works" className="hover:text-white transition-colors">How it works</a>
         </div>
 
         <div className="flex items-center gap-4">
@@ -257,13 +254,43 @@ export default function Home() {
         </div>
       </div>
       
+      {/* Features */}
+      <div id="features" className="container mx-auto px-6 pb-24 relative z-10 scroll-mt-24">
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            { title: 'Upload once', body: 'Drop a single video or image and let the pipeline handle the rest.' },
+            { title: 'Adapt everywhere', body: 'Automatic aspect ratios, captions and formats for every platform.' },
+            { title: 'Smart targeting', body: 'Hashtags, best-time-to-post and reach predictions from your data.' },
+            { title: 'Schedule & analyze', body: 'Publish on time and track performance with AI insights.' },
+          ].map((feature) => (
+            <div key={feature.title} className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-md">
+              <h3 className="mb-2 font-semibold text-white">{feature.title}</h3>
+              <p className="text-sm text-gray-400 leading-relaxed">{feature.body}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* How it works */}
+      <div id="how-it-works" className="container mx-auto px-6 pb-24 relative z-10 scroll-mt-24">
+        <h2 className="mb-8 text-center text-3xl font-bold">How it works</h2>
+        <div className="grid gap-6 md:grid-cols-3">
+          {[
+            ['1. Upload', 'Add your source media and confirm the upload.'],
+            ['2. Process', 'Compression, platform adaptations, clips and captions are generated.'],
+            ['3. Publish', 'Pick channels, schedule, and let PostPilot publish and track results.'],
+          ].map(([title, body]) => (
+            <div key={title} className="rounded-2xl border border-white/10 bg-white/5 p-6">
+              <h3 className="mb-2 font-semibold text-cyan-400">{title}</h3>
+              <p className="text-sm text-gray-400 leading-relaxed">{body}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
       {/* Footer minimal */}
       <div className="container mx-auto px-6 py-8 border-t border-white/10 flex justify-between items-center text-xs text-gray-500 relative z-10">
         <p>© 2026 PostPilot. All rights reserved.</p>
-        <div className="flex gap-4">
-          <a href="#" className="hover:text-white transition-colors">Terms</a>
-          <a href="#" className="hover:text-white transition-colors">Privacy</a>
-        </div>
       </div>
 
     </main>

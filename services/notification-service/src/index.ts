@@ -8,7 +8,18 @@ const logger = createLogger('notification-service')
 import http from 'http'
 import express, { type Express, type Request, type Response } from 'express'
 import { attachWebSocketServer } from './websocket.js'
-import { getNotificationsByCreator, markNotificationRead } from './db.js'
+import {
+  getNotificationsByCreator,
+  markNotificationRead,
+  markAllNotificationsRead,
+  getNotificationPreferences,
+  upsertNotificationPreferences,
+  getCreatorIdForPost,
+  getCreatorIdForAsset,
+  pingDatabase,
+  closePool,
+} from './db.js'
+import { pingRedis, closeHealthRedis } from '@postpilot/queue'
 import {
   handleAssetAdapted,
   handlePostPublished,
@@ -16,6 +27,7 @@ import {
   handleQualityShortfall,
   handleTokenExpired,
 } from './notificationRouter.js'
+import { subscribe, startConsuming, disconnect } from './messageBus.js'
 import type {
   AssetAdaptedEvent,
   PostPublishedEvent,
@@ -34,11 +46,41 @@ app.use(requestIdMiddleware(logger))
 /** GET /notifications?creatorId= — list notifications for a creator */
 app.get('/notifications', async (req: Request, res: Response) => {
   const { creatorId } = req.query
-  if (typeof creatorId !== 'string' || !creatorId) {
+
+  // The gateway forwards the authenticated creator id; query is a fallback.
+  const headerCreatorId = req.headers['x-creator-id']
+  const resolvedCreatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId
+      ? headerCreatorId
+      : typeof creatorId === 'string'
+        ? creatorId
+        : undefined
+
+  if (!resolvedCreatorId) {
     return res.status(422).json({ error: 'creatorId query param is required' })
   }
-  const notifications = await getNotificationsByCreator(creatorId)
+  const notifications = await getNotificationsByCreator(resolvedCreatorId)
   return res.status(200).json(notifications)
+})
+
+/** PATCH /notifications/read-all?creatorId= — mark every notification as read */
+app.patch('/notifications/read-all', async (req: Request, res: Response) => {
+  const { creatorId } = req.query
+
+  const headerCreatorId = req.headers['x-creator-id']
+  const resolvedCreatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId
+      ? headerCreatorId
+      : typeof creatorId === 'string'
+        ? creatorId
+        : undefined
+
+  if (!resolvedCreatorId) {
+    return res.status(422).json({ error: 'creatorId query param is required' })
+  }
+
+  const updated = await markAllNotificationsRead(resolvedCreatorId)
+  return res.status(200).json({ updated })
 })
 
 /** PATCH /notifications/:id/read — mark a notification as read */
@@ -46,6 +88,64 @@ app.patch('/notifications/:id/read', async (req: Request, res: Response) => {
   const { id } = req.params
   await markNotificationRead(id)
   return res.status(204).send()
+})
+
+/** GET /notification-preferences?creatorId= */
+app.get('/notification-preferences', async (req: Request, res: Response) => {
+  const { creatorId } = req.query
+  const headerCreatorId = req.headers['x-creator-id']
+  const resolvedCreatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId
+      ? headerCreatorId
+      : typeof creatorId === 'string'
+        ? creatorId
+        : undefined
+
+  if (!resolvedCreatorId) {
+    return res.status(422).json({ error: 'creatorId query param is required' })
+  }
+  return res.status(200).json(await getNotificationPreferences(resolvedCreatorId))
+})
+
+/** PUT /notification-preferences */
+app.put('/notification-preferences', async (req: Request, res: Response) => {
+  const headerCreatorId = req.headers['x-creator-id']
+  const body = req.body as {
+    creator_id?: string
+    in_app?: boolean
+    push?: boolean
+    email?: boolean
+    muted_types?: string[]
+  }
+  const creatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId
+      ? headerCreatorId
+      : body.creator_id
+
+  if (!creatorId) {
+    return res.status(422).json({ error: 'creator_id is required' })
+  }
+
+  const VALID_TYPES = new Set([
+    'asset_ready',
+    'post_published',
+    'post_failed',
+    'quality_shortfall',
+    'reauth_required',
+  ])
+  const mutedTypes = Array.isArray(body.muted_types)
+    ? body.muted_types.filter((t) => VALID_TYPES.has(t))
+    : []
+
+  const saved = await upsertNotificationPreferences({
+    creator_id: creatorId,
+    in_app: body.in_app ?? true,
+    push: body.push ?? true,
+    email: body.email ?? true,
+    muted_types: mutedTypes as never[],
+  })
+
+  return res.status(200).json(saved)
 })
 
 // ─── Internal: event ingestion endpoint (called by message bus consumer) ──
@@ -61,9 +161,13 @@ app.post('/internal/events', async (req: Request, res: Response) => {
 
   try {
     switch (event.type) {
-      case 'asset.adapted':
-        await handleAssetAdapted(event as AssetAdaptedEvent)
+      case 'asset.adapted': {
+        const creatorId =
+          event.creatorId ?? (await getCreatorIdForAsset((event as AssetAdaptedEvent).payload.assetId))
+        if (!creatorId) return res.status(422).json({ error: 'creatorId could not be resolved' })
+        await handleAssetAdapted(event as AssetAdaptedEvent, creatorId)
         break
+      }
       case 'post.published':
         if (!event.creatorId)
           return res.status(422).json({ error: 'creatorId required for post.published' })
@@ -96,7 +200,52 @@ app.post('/internal/events', async (req: Request, res: Response) => {
   }
 })
 
+// ─── Message bus consumer ─────────────────────────────────────────────────
+// Resolves the owning creator for events that don't carry creatorId.
+
+async function initializeMessageBus(): Promise<void> {
+  await startConsuming()
+
+  subscribe<PostPublishedEvent>('post.published', async (event) => {
+    const creatorId = await getCreatorIdForPost(event.payload.postId)
+    if (!creatorId) return
+    await handlePostPublished(event, creatorId)
+  })
+
+  subscribe<PostFailedEvent>('post.failed', async (event) => {
+    const creatorId = await getCreatorIdForPost(event.payload.postId)
+    if (!creatorId) return
+    await handlePostFailed(event, creatorId)
+  })
+
+  subscribe<AssetQualityShortfallEvent>('asset.quality_shortfall', async (event) => {
+    const creatorId = await getCreatorIdForAsset(event.payload.assetId)
+    if (!creatorId) return
+    await handleQualityShortfall(event, creatorId)
+  })
+
+  subscribe<AssetAdaptedEvent>('asset.adapted', async (event) => {
+    const creatorId = await getCreatorIdForAsset(event.payload.assetId)
+    if (!creatorId) return
+    await handleAssetAdapted(event, creatorId)
+  })
+
+  subscribe<ChannelTokenExpiredEvent>('channel.token_expired', handleTokenExpired)
+}
+
 // ─── Health check ─────────────────────────────────────────────────────────
+
+// ─── Readiness check ─────────────────────────────────────────────────────
+// Verifies the service can reach its database (Cloud Run readiness probe).
+app.get('/ready', async (_req: Request, res: Response) => {
+  try {
+    await pingDatabase()
+    await pingRedis()
+    res.json({ status: 'ready', service: 'notification-service' })
+  } catch {
+    res.status(503).json({ status: 'not_ready', service: 'notification-service' })
+  }
+})
 
 app.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'notification-service', uptime: process.uptime() })
@@ -104,14 +253,60 @@ app.get('/health', (_req: Request, res: Response) => {
 
 // ─── Start server ──────────────────────────────────────────────────────────
 
-const PORT = process.env.PORT ?? 3007
+let httpServer: import('http').Server | undefined
+
+const PORT = process.env.PORT ?? 3008
 
 if (process.env.NODE_ENV !== 'test') {
   const server = http.createServer(app)
   attachWebSocketServer(server)
-  server.listen(PORT, () => {
+  httpServer = server.listen(PORT, () => {
     logger.info(`[notification-service] listening on port ${PORT}`)
+  })
+
+  initializeMessageBus().catch((err) => {
+    logger.error(
+      { err: err instanceof Error ? err : new Error(String(err)) },
+      '[notification-service] failed to start message bus consumer',
+    )
   })
 }
 
 export { app }
+
+// ─── Graceful shutdown ─────────────────────────────────────────────────────
+// Cloud Run sends SIGTERM before killing the instance. Stop accepting
+// requests, release the DB pool, then exit (forced after 10s).
+if (process.env.NODE_ENV !== 'test') {
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info(`[${signal}] received, shutting down`)
+    const forceExit = setTimeout(() => process.exit(1), 10_000)
+    forceExit.unref()
+
+    try {
+      await disconnect()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to drain message bus',
+      )
+    }
+    await closeHealthRedis().catch(() => undefined)
+
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
+    }
+    try {
+      await closePool()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to close resources',
+      )
+    }
+    process.exit(0)
+  }
+
+  process.once('SIGTERM', () => void shutdown('SIGTERM'))
+  process.once('SIGINT', () => void shutdown('SIGINT'))
+}

@@ -27,6 +27,19 @@ vi.mock('@/lib/api/notifications', () => ({
   markRead: vi.fn(),
 }))
 
+// Mock next-auth session
+vi.mock('next-auth/react', () => ({
+  useSession: vi.fn(() => ({
+    data: {
+      accessToken: 'test-jwt-token',
+      creatorId: 'creator-1',
+      user: { id: 'creator-1', email: 'test@example.com', name: 'Test' },
+      expires: new Date().toISOString(),
+    },
+    status: 'authenticated',
+  })),
+}))
+
 // Mock apiClient
 vi.mock('@/lib/apiClient', () => ({
   apiClient: {
@@ -52,7 +65,7 @@ class MockWebSocket {
   onmessage: ((e: MessageEvent) => void) | null = null
   onclose: ((e: CloseEvent) => void) | null = null
   onerror: ((e: Event) => void) | null = null
-  readyState = WebSocket.CONNECTING
+  readyState: number = WebSocket.CONNECTING
 
   constructor(url: string) {
     this.url = url

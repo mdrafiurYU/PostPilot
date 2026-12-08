@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-lint-test:
+    name: Build, lint and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build all packages and services
+        run: pnpm -r run build
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Test
+        run: pnpm -r --workspace-concurrency=1 run test
+
+  migrations:
+    name: Migrations (Postgres)    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: postpilot
+          POSTGRES_USER: postpilot
+          POSTGRES_PASSWORD: postpilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postpilot"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://postpilot:postpilot@localhost:5432/postpilot
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply all migrations
+        run: pnpm migrate:up
+
+      - name: Roll every migration back and re-apply
+        run: |
+          for i in $(seq 1 20); do
+            pnpm migrate:down || break
+          done
+          pnpm migrate:up
+
+  e2e:
+    name: Playwright E2E
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browser
+        run: pnpm --filter @postpilot/web exec playwright install --with-deps chromium
+
+      - name: Run E2E tests
+        run: pnpm --filter @postpilot/web run e2e

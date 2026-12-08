@@ -2,7 +2,13 @@
 
 import { useParams } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
-import { analyticsKeys, getPostMetrics, getPostInsight, getChannelRecommendation } from '@/lib/api/analytics'
+import {
+  analyticsKeys,
+  getPostMetrics,
+  getPostInsight,
+  getChannelRecommendation,
+} from '@/lib/api/analytics'
+import { getPostById, postsKeys } from '@/lib/api/posts'
 import MetricCard from '@/components/analytics/MetricCard'
 import InsightCard from '@/components/analytics/InsightCard'
 import RecommendationCard from '@/components/analytics/RecommendationCard'
@@ -22,10 +28,18 @@ export default function PostAnalyticsPage() {
     enabled: !!id,
   })
 
-  const recommendationQuery = useQuery({
-    queryKey: analyticsKeys.channelRecommendation(id),
-    queryFn: () => getChannelRecommendation(id),
+  // Recommendations are per channel, so resolve the post's channel first.
+  const postQuery = useQuery({
+    queryKey: postsKeys.detail(id),
+    queryFn: () => getPostById(id),
     enabled: !!id,
+  })
+  const channelId = postQuery.data?.channel_id
+
+  const recommendationQuery = useQuery({
+    queryKey: analyticsKeys.channelRecommendation(channelId ?? ''),
+    queryFn: () => getChannelRecommendation(channelId!),
+    enabled: !!channelId,
   })
 
   return (
@@ -58,7 +72,7 @@ export default function PostAnalyticsPage() {
       {recommendationQuery.isLoading ? (
         <div className="h-24 rounded-lg bg-gray-100 animate-pulse" />
       ) : recommendationQuery.data ? (
-        <RecommendationCard attributes={recommendationQuery.data.attributes} />
+        <RecommendationCard attributes={recommendationQuery.data} />
       ) : null}
     </div>
   )

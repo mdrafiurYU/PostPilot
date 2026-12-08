@@ -10,13 +10,21 @@ import type { PostStatus } from '@postpilot/types'
 import {
   insertPost,
   getPostById,
+  getPostsByCreator,
+  retryPost,
   updatePostStatus,
+  insertCaption,
+  getChannelById,
   insertBatch,
   getBatchById,
+  pingDatabase,
+  closePool,
 } from './db.js'
-import { publishEvent } from './messageBus.js'
-import { startSchedulerLoop } from './scheduler.js'
-import { broadcastBatchStatusUpdate, registerBatchClient } from './batchBroadcast.js'
+import { pingRedis, closeHealthRedis } from '@postpilot/queue'
+import { publishEvent, subscribe, startConsuming, disconnect } from './messageBus.js'
+import { startSchedulerLoop, handleTargetingReady } from './scheduler.js'
+import { registerBatchClient } from './batchBroadcast.js'
+import type { TargetingReadyEvent } from '@postpilot/events'
 
 const app: Express = express()
 app.use(express.json())
@@ -28,10 +36,16 @@ app.use(requestIdMiddleware(logger))
 // ─── POST /posts — create a scheduled post ─────────────────────────────────
 
 app.post('/posts', async (req: Request, res: Response) => {
-  const { creator_id, channel_id, scheduled_at, asset_id, clip_id, caption_id, batch_id } =
+  const { creator_id, channel_id, scheduled_at, asset_id, clip_id, caption_id, caption, batch_id } =
     req.body as Record<string, unknown>
 
-  if (typeof creator_id !== 'string' || !creator_id) {
+  // The gateway forwards the authenticated creator id; body is a fallback for
+  // direct/internal calls.
+  const headerCreatorId = req.headers['x-creator-id']
+  const resolvedCreatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : creator_id
+
+  if (typeof resolvedCreatorId !== 'string' || !resolvedCreatorId) {
     return res.status(422).json({ error: 'creator_id is required' })
   }
   if (typeof channel_id !== 'string' || !channel_id) {
@@ -59,13 +73,38 @@ app.post('/posts', async (req: Request, res: Response) => {
   const id = crypto.randomUUID()
   const nowTs = new Date()
 
+  // If caption text was provided, persist it and link it to the post.
+  let resolvedCaptionId = typeof caption_id === 'string' ? caption_id : undefined
+  if (
+    !resolvedCaptionId &&
+    typeof caption === 'string' &&
+    caption.trim().length > 0 &&
+    typeof asset_id === 'string' &&
+    asset_id
+  ) {
+    const channel = await getChannelById(channel_id as string)
+    if (channel) {
+      const text = caption.trim()
+      const captionRow = await insertCaption({
+        id: crypto.randomUUID(),
+        asset_id,
+        platform: channel.platform,
+        text,
+        character_count: text.length,
+        hashtags: Array.from(text.matchAll(/#(\w+)/g)).map((m) => m[1]),
+        created_at: nowTs,
+      })
+      resolvedCaptionId = captionRow.id
+    }
+  }
+
   const post = await insertPost({
     id,
-    creator_id: creator_id as string,
+    creator_id: resolvedCreatorId,
     channel_id: channel_id as string,
     asset_id: typeof asset_id === 'string' ? asset_id : undefined,
     clip_id: typeof clip_id === 'string' ? clip_id : undefined,
-    caption_id: typeof caption_id === 'string' ? caption_id : undefined,
+    caption_id: resolvedCaptionId,
     batch_id: typeof batch_id === 'string' ? batch_id : undefined,
     scheduled_at: scheduledDate,
     status: 'scheduled',
@@ -94,7 +133,11 @@ app.post('/posts', async (req: Request, res: Response) => {
 app.post('/batches', async (req: Request, res: Response) => {
   const { creator_id, name, post_ids } = req.body as Record<string, unknown>
 
-  if (typeof creator_id !== 'string' || !creator_id) {
+  const headerCreatorId = req.headers['x-creator-id']
+  const resolvedCreatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : creator_id
+
+  if (typeof resolvedCreatorId !== 'string' || !resolvedCreatorId) {
     return res.status(422).json({ error: 'creator_id is required' })
   }
   if (typeof name !== 'string' || !name) {
@@ -112,7 +155,7 @@ app.post('/batches', async (req: Request, res: Response) => {
 
   const batch = await insertBatch({
     id,
-    creator_id: creator_id as string,
+    creator_id: resolvedCreatorId,
     name: name as string,
     post_ids: post_ids as string[],
     status: 'scheduled',
@@ -122,6 +165,23 @@ app.post('/batches', async (req: Request, res: Response) => {
 
   logger.info(`[publishing-service] batch created: ${batch.id}`)
   return res.status(201).json(batch)
+})
+
+// ─── GET /posts?creator_id=&status= — list a creator's posts ────────────────
+
+app.get('/posts', async (req: Request, res: Response) => {
+  const { creator_id, status } = req.query as Record<string, string | undefined>
+
+  const headerCreatorId = req.headers['x-creator-id']
+  const resolvedCreatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : creator_id
+
+  if (typeof resolvedCreatorId !== 'string' || !resolvedCreatorId) {
+    return res.status(422).json({ error: 'creator_id is required' })
+  }
+
+  const posts = await getPostsByCreator(resolvedCreatorId, status as PostStatus | undefined)
+  return res.status(200).json(posts)
 })
 
 // ─── GET /posts/:id ────────────────────────────────────────────────────────
@@ -204,6 +264,28 @@ app.patch('/posts/:id', async (req: Request, res: Response) => {
   return res.status(422).json({ error: "action must be 'cancel' or 'reschedule'" })
 })
 
+// ─── POST /posts/:id/retry — retry a failed post ─────────────────────────────
+
+app.post('/posts/:id/retry', async (req: Request, res: Response) => {
+  const { id } = req.params
+
+  const post = await getPostById(id)
+  if (!post) {
+    return res.status(404).json({ error: 'Post not found' })
+  }
+  if (post.status !== 'failed') {
+    return res.status(409).json({ error: `Cannot retry post with status '${post.status}'` })
+  }
+
+  const retried = await retryPost(id)
+  if (!retried) {
+    return res.status(409).json({ error: 'Post could not be retried' })
+  }
+
+  logger.info(`[publishing-service] post requeued for retry: ${id}`)
+  return res.status(200).json(retried)
+})
+
 // ─── GET /batches/:id/stream — SSE endpoint ────────────────────────────────
 
 app.get('/batches/:id/stream', (req: Request, res: Response) => {
@@ -232,7 +314,27 @@ app.get('/batches/:id/stream', (req: Request, res: Response) => {
   })
 })
 
+// ─── Message bus consumer ─────────────────────────────────────────────────
+// Consumes targeting.ready to auto-reschedule posts into recommended slots.
+
+async function initializeMessageBus(): Promise<void> {
+  await startConsuming()
+  subscribe<TargetingReadyEvent>('targeting.ready', handleTargetingReady)
+}
+
 // ─── Health check ─────────────────────────────────────────────────────────
+
+// ─── Readiness check ─────────────────────────────────────────────────────
+// Verifies the service can reach its database (Cloud Run readiness probe).
+app.get('/ready', async (_req: Request, res: Response) => {
+  try {
+    await pingDatabase()
+    await pingRedis()
+    res.json({ status: 'ready', service: 'publishing-service' })
+  } catch {
+    res.status(503).json({ status: 'not_ready', service: 'publishing-service' })
+  }
+})
 
 app.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'publishing-service', uptime: process.uptime() })
@@ -240,13 +342,59 @@ app.get('/health', (_req: Request, res: Response) => {
 
 // ─── Start server ──────────────────────────────────────────────────────────
 
+let httpServer: import('http').Server | undefined
+
 const PORT = process.env.PORT ?? 3005
 
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(PORT, () => {
+  httpServer = app.listen(PORT, () => {
     logger.info(`[publishing-service] listening on port ${PORT}`)
   })
   startSchedulerLoop()
+
+  initializeMessageBus().catch((err) => {
+    logger.error(
+      { err: err instanceof Error ? err : new Error(String(err)) },
+      '[publishing-service] failed to start message bus consumer',
+    )
+  })
 }
 
 export { app }
+
+// ─── Graceful shutdown ─────────────────────────────────────────────────────
+// Cloud Run sends SIGTERM before killing the instance. Stop accepting
+// requests, release the DB pool, then exit (forced after 10s).
+if (process.env.NODE_ENV !== 'test') {
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info(`[${signal}] received, shutting down`)
+    const forceExit = setTimeout(() => process.exit(1), 10_000)
+    forceExit.unref()
+
+    try {
+      await disconnect()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to drain message bus',
+      )
+    }
+    await closeHealthRedis().catch(() => undefined)
+
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
+    }
+    try {
+      await closePool()
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err : new Error(String(err)) },
+        '[shutdown] failed to close resources',
+      )
+    }
+    process.exit(0)
+  }
+
+  process.once('SIGTERM', () => void shutdown('SIGTERM'))
+  process.once('SIGINT', () => void shutdown('SIGINT'))
+}

@@ -12,7 +12,7 @@
  * Run: pnpm --filter @postpilot/integration-tests vitest run src/system.e2e.test.ts
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { PostPilotEvent } from '@postpilot/events'
 import type { Rendition, Adaptation, Clip, Caption, Post, Channel, PostMetrics } from '@postpilot/types'
 
@@ -38,6 +38,9 @@ vi.mock('../../services/transcoder/src/messageBus.js', () => makeMessageBusMock(
 vi.mock('../../services/repurposing-engine/src/messageBus.js', () => makeMessageBusMock())
 vi.mock('../../services/targeting-engine/src/messageBus.js', () => makeMessageBusMock())
 vi.mock('../../services/publishing-service/src/messageBus.js', () => makeMessageBusMock())
+vi.mock('../../services/publishing-service/src/batchBroadcast.js', () => ({
+  broadcastBatchStatusUpdate: vi.fn().mockResolvedValue(undefined),
+}))
 vi.mock('../../services/analytics-engine/src/messageBus.js', () => makeMessageBusMock())
 vi.mock('../../services/auth-service/src/messageBus.js', () => makeMessageBusMock())
 vi.mock('../../services/notification-service/src/messageBus.js', () => makeMessageBusMock())
@@ -71,6 +74,7 @@ vi.mock('../../services/compression-engine/src/vmafScoring.js', async (importOri
 vi.mock('../../services/compression-engine/src/s3.js', () => ({
   uploadToS3: vi.fn().mockResolvedValue(undefined),
   uploadStringToS3: vi.fn().mockResolvedValue(undefined),
+  downloadFromS3: vi.fn().mockResolvedValue('/tmp/source.mp4'),
 }))
 
 const mockAsset = {
@@ -100,7 +104,10 @@ vi.mock('../../services/transcoder/src/adaptationPipeline.js', () => ({
   ),
 }))
 
-vi.mock('../../services/transcoder/src/s3.js', () => ({ uploadToS3: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../../services/transcoder/src/s3.js', () => ({
+  uploadToS3: vi.fn().mockResolvedValue(undefined),
+  downloadFromS3: vi.fn().mockResolvedValue('/tmp/source.mp4'),
+}))
 
 vi.mock('../../services/transcoder/src/db.js', () => ({
   getAssetById: vi.fn().mockResolvedValue({ ...mockAsset, status: 'compressed' }),
@@ -221,6 +228,16 @@ vi.mock('../../services/publishing-service/src/platformAdapters.js', () => ({
     revokeToken: vi.fn().mockResolvedValue(undefined),
     getMetrics: vi.fn().mockResolvedValue({ views: 5000, likes: 250, comments: 30, shares: 45, watch_time_seconds: 18000, engagement_rate: 0.065 }),
   }),
+  PlatformApiError: class PlatformApiError extends Error {
+    statusCode: number
+    retryAfterSeconds?: number
+    constructor(statusCode: number, message: string, retryAfterSeconds?: number) {
+      super(message)
+      this.name = 'PlatformApiError'
+      this.statusCode = statusCode
+      this.retryAfterSeconds = retryAfterSeconds
+    }
+  },
 }))
 
 vi.mock('../../services/publishing-service/src/index.js', () => ({
@@ -304,8 +321,11 @@ function makeAdaptation(platform: string, formatVariant: string): Adaptation {
 const repurposingMessageBus = await import('../../services/repurposing-engine/src/messageBus.js')
 const targetingMessageBus = await import('../../services/targeting-engine/src/messageBus.js')
 
-await import('../../services/repurposing-engine/src/index.js')
-await import('../../services/targeting-engine/src/index.js')
+const { startWorker: startRepurposingWorker } = await import('../../services/repurposing-engine/src/index.js')
+const { initializeMessageBus: initTargeting } = await import('../../services/targeting-engine/src/index.js')
+
+await startRepurposingWorker()
+await initTargeting()
 
 const repurposingHandler = vi.mocked(repurposingMessageBus.subscribe).mock.calls.find(
   ([eventType]) => eventType === 'asset.adapted'
@@ -660,7 +680,8 @@ describe('System E2E — Backend Pipeline', () => {
   // ── 1.11 Retry exhaustion → failed status ─────────────────────────────────────
 
   it('retry exhaustion: post status becomes failed after 3 retries (Req 4.4)', async () => {
-    const { handlePublishError, PlatformApiError } = await import('../../services/publishing-service/src/scheduler.js')
+    const { handlePublishError } = await import('../../services/publishing-service/src/scheduler.js')
+    const { PlatformApiError } = await import('../../services/publishing-service/src/platformAdapters.js')
     const { updatePostStatus, getChannelById } = await import('../../services/publishing-service/src/db.js')
     const { getPlatformAdapter } = await import('../../services/publishing-service/src/platformAdapters.js')
     const { getTokens } = await import('../../services/publishing-service/src/vault.js')
@@ -1237,14 +1258,13 @@ describe('System E2E — Cross-Cutting Concerns', () => {
   // ── 3.12 Scheduling window boundary conditions ────────────────────────────────
 
   it('scheduling window boundary: exactly 90 days is valid, 90 days + 1ms is not (Req 4.1)', () => {
-    const validateScheduledAt = (date: Date): boolean => {
-      const now = new Date()
-      const maxDate = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000)
-      return date > now && date <= maxDate
-    }
+    // Pin `now` so the boundary comparison isn't racy across clock reads.
+    const now = new Date()
+    const maxDate = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000)
+    const validateScheduledAt = (date: Date): boolean => date > now && date <= maxDate
 
-    const exactly90d = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000)
-    const over90d = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000 + 1)
+    const exactly90d = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000)
+    const over90d = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000 + 1)
 
     expect(validateScheduledAt(exactly90d)).toBe(true)
     expect(validateScheduledAt(over90d)).toBe(false)

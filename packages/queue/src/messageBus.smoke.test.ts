@@ -1,6 +1,6 @@
 // Smoke tests for the @postpilot/queue message bus package (BullMQ-based)
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
   QUEUE_CONFIGS,
   DLQ_CONFIGS,
@@ -9,29 +9,8 @@ import {
   toQueueName,
   toDlqName,
   createQueueClient,
-  type TypedProducer,
-  type EventHandler,
 } from './index.js'
-import type { PostPilotEvent, AssetUploadedEvent } from '@postpilot/events'
 import { TOPICS } from '@postpilot/events'
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function makeAssetUploadedEvent(eventId = 'evt-001'): AssetUploadedEvent {
-  return {
-    eventId,
-    occurredAt: new Date().toISOString(),
-    type: 'asset.uploaded',
-    payload: {
-      assetId: 'asset-001',
-      creatorId: 'creator-001',
-      s3Key: 'uploads/asset-001/source.mp4',
-      mediaType: 'video',
-      format: 'mp4',
-      fileSizeBytes: 1_000_000,
-    },
-  }
-}
 
 // ─── 1. Queue configuration ──────────────────────────────────────────────────
 

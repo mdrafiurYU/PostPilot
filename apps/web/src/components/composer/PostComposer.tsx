@@ -3,6 +3,7 @@
 import { useState, lazy, Suspense } from 'react'
 import { useForm } from 'react-hook-form'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSession } from 'next-auth/react'
 import { getAssets, assetsKeys } from '@/lib/api/assets'
 import { getChannels, channelsKeys } from '@/lib/api/channels'
 import { createPost } from '@/lib/api/posts'
@@ -29,15 +30,19 @@ export function PostComposer() {
   const [success, setSuccess] = useState(false)
 
   const queryClient = useQueryClient()
+  const { data: session } = useSession()
+  const creatorId = session?.creatorId
 
   const { data: assets = [], isLoading: assetsLoading } = useQuery({
     queryKey: assetsKeys.all,
-    queryFn: getAssets,
+    queryFn: async () => (await getAssets(creatorId!, { limit: 200 })).assets,
+    enabled: !!creatorId,
   })
 
   const { data: channels = [], isLoading: channelsLoading } = useQuery({
     queryKey: channelsKeys.all,
-    queryFn: getChannels,
+    queryFn: () => getChannels(creatorId!),
+    enabled: !!creatorId,
   })
 
   const {
@@ -61,10 +66,22 @@ export function PostComposer() {
     setScheduleError(result.valid ? null : result.error)
   }
 
+  /** Convert an ISO timestamp to the local value a datetime-local input expects. */
+  function toDatetimeLocal(iso: string): string {
+    const d = new Date(iso)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
+
   async function onSubmit(data: PostFormValues) {
     setSubmitError(null)
+    if (!creatorId) {
+      setSubmitError('You must be signed in to schedule a post.')
+      return
+    }
     try {
       await createPost({
+        creator_id: creatorId,
         asset_id: data.assetId || undefined,
         channel_id: data.channelId,
         caption: data.caption,
@@ -148,9 +165,11 @@ export function PostComposer() {
                 postId={watch('assetId')}
                 platform={selectedChannel.platform}
                 channelId={selectedChannel.id}
+                showPrediction={false}
                 onHashtagSelect={(hashtag) =>
                   setValue('caption', appendHashtag(captionValue, hashtag))
                 }
+                onApplyTiming={(iso) => handleScheduledAtChange(toDatetimeLocal(iso))}
               />
             </Suspense>
           )}

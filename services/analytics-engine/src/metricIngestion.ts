@@ -5,7 +5,7 @@ const logger = createLogger('analytics-engine')
 // 48 hours after published_at, calls PlatformAdapter.getMetrics, persists PostMetrics.
 // Requirements: 5.1, 5.6
 
-import type { Post, Channel, PostMetrics } from '@postpilot/types'
+import type { PostMetrics } from '@postpilot/types'
 import { getPostById, getChannelById, insertPostMetrics, getMetricsByPostId } from './db.js'
 import { getAnalyticsAdapter } from './platformAdapters.js'
 import { getTokens } from './vault.js'

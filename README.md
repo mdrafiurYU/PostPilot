@@ -55,6 +55,7 @@ cd ..
 # 4. Build shared packages
 pnpm --filter @postpilot/types run build
 pnpm --filter @postpilot/events run build
+pnpm --filter @postpilot/logger run build
 pnpm --filter @postpilot/queue run build
 
 # 5. Start backend services (each in a separate terminal)
@@ -73,11 +74,15 @@ node services/repurposing-engine/dist/index.js  # queue consumer
 pnpm dev:web   # http://localhost:3001 (Next.js dev server)
 ```
 
-Or start everything at once (interleaved logs):
+Or start the web dev server and TypeScript watchers for all services at once:
 
 ```bash
 pnpm dev
 ```
+
+Note: `pnpm dev` watches and recompiles each service but does not run the
+servers. Start a service with `node services/<service>/dist/index.js` (or use
+`docker compose up` to run the whole stack).
 
 ## Environment Variables
 
@@ -95,7 +100,11 @@ Key variables:
 | `QUEUE_PREFIX` | all services | Prefix for queue names (default: `postpilot`) |
 | `GCS_BUCKET` | asset-service, compression-engine, transcoder, repurposing-engine | Google Cloud Storage bucket |
 | `GCS_PUBLIC_URL` | repurposing-engine | Public base URL for GCS objects |
-| `JWT_SECRET` | api-gateway | JWT signing secret |
+| `JWT_SECRET` | api-gateway, apps/web | JWT signing secret (required in production) |
+| `CORS_ORIGIN` | api-gateway | Allowed browser origin(s), comma-separated (defaults to reflecting any origin in dev) |
+| `NEXTAUTH_SECRET` | apps/web | NextAuth session/JWT secret (falls back to `JWT_SECRET`) |
+| `NEXTAUTH_URL` | apps/web | Public URL of the web app |
+| `WEB_APP_URL` | auth-service | Base URL of the web app (OAuth callback redirects, verification/reset links) |
 | `NEXT_PUBLIC_API_URL` | apps/web | API Gateway URL |
 | `GCP_PROJECT_ID` | auth-service | Google Cloud Project ID (used by Secret Manager) |
 | `VAULT_PROVIDER` | auth-service | Vault provider ('gcp' for Secret Manager, 'memory' for dev) |

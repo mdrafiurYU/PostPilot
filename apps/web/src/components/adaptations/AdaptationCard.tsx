@@ -4,13 +4,15 @@ import type { Adaptation } from '@/types'
 // not present in the base @postpilot/types definition.
 interface EnrichedAdaptation extends Adaptation {
   media_type?: 'video' | 'image'
-  s3_url?: string          // presigned URL resolved by the frontend from s3_key
+  url?: string // short-lived signed URL resolved by asset-service
   failure_reason?: string
 }
 
 interface AdaptationCardProps {
   adaptation: EnrichedAdaptation
 }
+
+const VIDEO_EXTENSIONS = /\.(mp4|mov|webm|m4v)$/i
 
 export function AdaptationCard({ adaptation }: AdaptationCardProps) {
   if (adaptation.status === 'pending') {
@@ -28,16 +30,24 @@ export function AdaptationCard({ adaptation }: AdaptationCardProps) {
     )
   }
 
-  // Fall back to s3_key if a presigned s3_url hasn't been resolved yet
-  const mediaSrc = adaptation.s3_url ?? adaptation.s3_key
+  // Adaptations are usually videos; fall back to the key extension when the
+  // API doesn't provide a media type.
+  const isVideo = adaptation.media_type
+    ? adaptation.media_type === 'video'
+    : VIDEO_EXTENSIONS.test(adaptation.s3_key)
 
   return (
     <div className="space-y-2">
-      {adaptation.media_type === 'video' ? (
-        <video src={mediaSrc} controls className="w-full rounded" />
+      {adaptation.url ? (
+        isVideo ? (
+          <video src={adaptation.url} controls className="w-full rounded" />
+        ) : (
+          <img src={adaptation.url} alt={adaptation.format_variant} className="w-full rounded" />
+        )
       ) : (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={mediaSrc} alt={adaptation.format_variant} className="w-full rounded" />
+        <div className="flex h-48 items-center justify-center rounded bg-gray-100 text-sm text-gray-500">
+          Preview unavailable
+        </div>
       )}
       <div className="space-y-1 text-sm text-gray-600">
         <p><span className="font-medium">Aspect ratio:</span> {adaptation.aspect_ratio}</p>

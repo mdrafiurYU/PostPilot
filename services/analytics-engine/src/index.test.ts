@@ -12,6 +12,7 @@ vi.mock('./db.js', () => ({
   getChannelById: vi.fn(),
   insertPostMetrics: vi.fn(),
   getMetricsByPostId: vi.fn(),
+  getMetricsByPostIds: vi.fn().mockResolvedValue([]),
   getMetricsByCreatorAndRange: vi.fn(),
   getPublishedPostsByCreator: vi.fn(),
   getPublishedPostsByChannel: vi.fn(),
@@ -138,6 +139,71 @@ describe('GET /analytics/dashboard (Req 5.5)', () => {
     expect(res.status).toBe(200)
     expect(res.body.aggregate.total_views).toBeNull()
     expect(res.body.aggregate.avg_engagement_rate).toBeNull()
+  })
+
+  it('returns a daily series bucketed by ingestion day', async () => {
+    const { getPublishedPostsByCreator, getMetricsByCreatorAndRange } = await import('./db.js')
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const day1 = new Date('2026-01-01T10:00:00Z')
+    const day2 = new Date('2026-01-02T10:00:00Z')
+    const metrics = [
+      makeMetrics({ id: 'm1', views: 100, ingested_at: day1 }),
+      makeMetrics({ id: 'm2', views: 200, ingested_at: day1 }),
+      makeMetrics({ id: 'm3', views: 50, ingested_at: day2 }),
+    ]
+    ;(getPublishedPostsByCreator as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    ;(getMetricsByCreatorAndRange as ReturnType<typeof vi.fn>).mockResolvedValue(metrics)
+
+    const res = await supertest(app).get('/analytics/dashboard?creator_id=c1&range=7')
+    expect(res.status).toBe(200)
+    expect(res.body.series).toEqual([
+      expect.objectContaining({ date: '2026-01-01', views: 300 }),
+      expect.objectContaining({ date: '2026-01-02', views: 50 }),
+    ])
+  })
+
+  it('prefers the gateway-forwarded creator id over the query param', async () => {
+    const { getPublishedPostsByCreator, getMetricsByCreatorAndRange } = await import('./db.js')
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    ;(getPublishedPostsByCreator as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    ;(getMetricsByCreatorAndRange as ReturnType<typeof vi.fn>).mockResolvedValue([])
+
+    const res = await supertest(app)
+      .get('/analytics/dashboard?creator_id=spoofed&range=7')
+      .set('x-creator-id', 'creator-from-jwt')
+
+    expect(res.status).toBe(200)
+    expect(res.body.creator_id).toBe('creator-from-jwt')
+    expect(getPublishedPostsByCreator).toHaveBeenCalledWith(
+      'creator-from-jwt',
+      expect.any(Date),
+    )
+  })
+
+  it('returns a per-platform breakdown', async () => {
+    const { getPublishedPostsByCreator, getMetricsByCreatorAndRange } = await import('./db.js')
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    ;(getPublishedPostsByCreator as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    ;(getMetricsByCreatorAndRange as ReturnType<typeof vi.fn>).mockResolvedValue([
+      makeMetrics({ id: 'm1', platform: 'instagram', views: 100 }),
+      makeMetrics({ id: 'm2', platform: 'tiktok', views: 50 }),
+    ])
+
+    const res = await supertest(app).get('/analytics/dashboard?creator_id=c1&range=7')
+
+    expect(res.status).toBe(200)
+    expect(res.body.by_platform).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ platform: 'instagram', views: 100 }),
+        expect.objectContaining({ platform: 'tiktok', views: 50 }),
+      ]),
+    )
   })
 
   it('accepts all valid range values: 7, 30, 90', async () => {
@@ -313,5 +379,119 @@ describe('Metric ingestion retry scheduling (Req 5.1)', () => {
     expect(savedMetrics.views).toBeUndefined()
     expect(savedMetrics.likes).toBeUndefined()
     expect(savedMetrics.engagement_rate).toBeUndefined()
+  })
+})
+
+// ─── POST /analytics/metrics — direct metric ingestion ────────────────────────
+
+describe('POST /analytics/metrics (Req 5.1, 5.6)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('returns 400 when post_id is missing', async () => {
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const res = await supertest(app)
+      .post('/analytics/metrics')
+      .send({ platform: 'instagram', views: 1000 })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toMatch(/post_id/i)
+  })
+
+  it('returns 400 when platform is missing', async () => {
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const res = await supertest(app)
+      .post('/analytics/metrics')
+      .send({ post_id: 'post-1', views: 1000 })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toMatch(/platform/i)
+  })
+
+  it('returns 400 when platform is not a valid platform', async () => {
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const res = await supertest(app)
+      .post('/analytics/metrics')
+      .send({ post_id: 'post-1', platform: 'twitter', views: 1000 })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toMatch(/platform/i)
+  })
+
+  it('inserts metrics and returns 201 with saved data', async () => {
+    const { insertPostMetrics, getMetricsByPostId } = await import('./db.js')
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const savedMetrics = makeMetrics({ id: 'metrics-new', post_id: 'post-1' })
+    ;(getMetricsByPostId as ReturnType<typeof vi.fn>).mockResolvedValue(null)
+    // Echo the incoming metrics back, as the DB insert would
+    ;(insertPostMetrics as ReturnType<typeof vi.fn>).mockImplementation(
+      async (m: PostMetrics) => ({ ...savedMetrics, ...m }),
+    )
+
+    const res = await supertest(app)
+      .post('/analytics/metrics')
+      .send({
+        post_id: 'post-1',
+        platform: 'instagram',
+        views: 1500,
+        likes: 75,
+        comments: 20,
+        shares: 8,
+        watch_time_seconds: 450,
+        engagement_rate: 0.05,
+      })
+
+    expect(res.status).toBe(201)
+    expect(res.body.post_id).toBe('post-1')
+    expect(res.body.platform).toBe('instagram')
+    expect(res.body.views).toBe(1500)
+    expect(insertPostMetrics).toHaveBeenCalledWith(
+      expect.objectContaining({
+        post_id: 'post-1',
+        platform: 'instagram',
+        views: 1500,
+        likes: 75,
+      })
+    )
+  })
+
+  it('returns 409 when metrics already exist for this post', async () => {
+    const { getMetricsByPostId } = await import('./db.js')
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    ;(getMetricsByPostId as ReturnType<typeof vi.fn>).mockResolvedValue(makeMetrics())
+
+    const res = await supertest(app)
+      .post('/analytics/metrics')
+      .send({ post_id: 'post-1', platform: 'instagram', views: 1000 })
+
+    expect(res.status).toBe(409)
+    expect(res.body.error).toMatch(/already exist/i)
+  })
+
+  it('stores null for omitted optional fields (Req 5.6)', async () => {
+    const { insertPostMetrics, getMetricsByPostId } = await import('./db.js')
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const savedMetrics = makeMetrics({ views: undefined, likes: undefined })
+    ;(getMetricsByPostId as ReturnType<typeof vi.fn>).mockResolvedValue(null)
+    ;(insertPostMetrics as ReturnType<typeof vi.fn>).mockResolvedValue(savedMetrics)
+
+    const res = await supertest(app)
+      .post('/analytics/metrics')
+      .send({ post_id: 'post-1', platform: 'instagram' })
+
+    expect(res.status).toBe(201)
+    const saved = (insertPostMetrics as ReturnType<typeof vi.fn>).mock.calls[0][0] as PostMetrics
+    expect(saved.views).toBeUndefined()
+    expect(saved.likes).toBeUndefined()
   })
 })

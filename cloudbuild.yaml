@@ -130,7 +130,7 @@ steps:
       - build
       - --build-arg=BASE_IMAGE=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/postpilot-base:${_IMAGE_TAG}
       - --build-arg=SERVICE_NAME=compression-engine
-      - --build-arg=SERVICE_PORT=3009
+      - --build-arg=SERVICE_PORT=8080
       - -f=Dockerfile.service
       - -t=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/compression-engine:${_IMAGE_TAG}
       - -t=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/compression-engine:latest
@@ -143,7 +143,7 @@ steps:
       - build
       - --build-arg=BASE_IMAGE=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/postpilot-base:${_IMAGE_TAG}
       - --build-arg=SERVICE_NAME=transcoder
-      - --build-arg=SERVICE_PORT=3010
+      - --build-arg=SERVICE_PORT=8080
       - -f=Dockerfile.service
       - -t=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/transcoder:${_IMAGE_TAG}
       - -t=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/transcoder:latest
@@ -156,7 +156,7 @@ steps:
       - build
       - --build-arg=BASE_IMAGE=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/postpilot-base:${_IMAGE_TAG}
       - --build-arg=SERVICE_NAME=repurposing-engine
-      - --build-arg=SERVICE_PORT=3011
+      - --build-arg=SERVICE_PORT=8080
       - -f=Dockerfile.service
       - -t=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/repurposing-engine:${_IMAGE_TAG}
       - -t=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/repurposing-engine:latest

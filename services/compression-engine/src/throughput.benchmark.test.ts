@@ -12,7 +12,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { Asset } from '@postpilot/types'
-import type { AssetUploadedEvent } from '@postpilot/events'
 
 // ─── Module mocks ─────────────────────────────────────────────────────────────
 
@@ -35,6 +34,7 @@ vi.mock('./messageBus.js', () => ({
 vi.mock('./s3.js', () => ({
   uploadToS3: vi.fn().mockResolvedValue(undefined),
   uploadStringToS3: vi.fn().mockResolvedValue(undefined),
+  downloadFromS3: vi.fn().mockResolvedValue('/tmp/source.mp4'),
 }))
 
 vi.mock('./vault.js', () => ({

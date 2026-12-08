@@ -71,3 +71,15 @@ export async function updateClipSubtitlesKey(
 ): Promise<void> {
   await pool.query('UPDATE clips SET subtitles_s3_key = $1 WHERE id = $2', [subtitlesS3Key, clipId])
 }
+
+// ─── Health / shutdown helpers ──────────────────────────────────────────────
+
+/** Readiness probe: verifies the database connection works. */
+export async function pingDatabase(): Promise<void> {
+  await pool.query('SELECT 1')
+}
+
+/** Close the pool during graceful shutdown. */
+export async function closePool(): Promise<void> {
+  await pool.end()
+}

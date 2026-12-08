@@ -1,12 +1,26 @@
-import NextAuth from 'next-auth'
+import NextAuth, { type NextAuthOptions } from 'next-auth'
 import CredentialsProvider from 'next-auth/providers/credentials'
 import jwt from 'jsonwebtoken'
 
-const JWT_SECRET = process.env.JWT_SECRET ?? 'postpilot-dev-secret'
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL ?? 'http://localhost:3004'
 
-const authOptions: any = {
-  secret: process.env.NEXTAUTH_SECRET ?? JWT_SECRET,
+// Resolved lazily so builds without production secrets still succeed; in
+// production the app refuses to sign tokens with the dev default.
+function getJwtSecret(): string {
+  const value = process.env.JWT_SECRET ?? process.env.NEXTAUTH_SECRET
+  if (value) return value
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET (or NEXTAUTH_SECRET) must be set in production')
+  }
+  return 'postpilot-dev-secret'
+}
+
+interface LoginResponse {
+  user: { id: string; name?: string; email: string }
+}
+
+const authOptions: NextAuthOptions = {
+  secret: process.env.NEXTAUTH_SECRET ?? process.env.JWT_SECRET,
   providers: [
     CredentialsProvider({
       name: 'Email Login',
@@ -14,7 +28,7 @@ const authOptions: any = {
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials: any) {
+      async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) {
           return null
         }
@@ -30,7 +44,7 @@ const authOptions: any = {
           return null
         }
 
-        const data = await res.json()
+        const data = (await res.json()) as LoginResponse
         const user = data.user
 
         return {
@@ -46,18 +60,18 @@ const authOptions: any = {
     maxAge: 30 * 24 * 60 * 60,
   },
   callbacks: {
-    async jwt({ token, user }: any) {
+    async jwt({ token, user }) {
       if (user) {
         token.id = user.id
       }
       return token
     },
-    async session({ session, token }: any) {
-      const apiToken = jwt.sign({ sub: token.id, creator_id: token.id }, JWT_SECRET, {
+    async session({ session, token }) {
+      const apiToken = jwt.sign({ sub: token.id, creator_id: token.id }, getJwtSecret(), {
         expiresIn: '30d',
       })
       session.accessToken = apiToken
-      session.creatorId = token.id
+      session.creatorId = token.id as string
       return session
     },
   },
@@ -66,10 +80,6 @@ const authOptions: any = {
   },
 }
 
-export const GET = async (request: Request) => {
-  return (NextAuth as any)(authOptions, request)
-}
+const handler = NextAuth(authOptions)
 
-export const POST = async (request: Request) => {
-  return (NextAuth as any)(authOptions, request)
-}
+export { handler as GET, handler as POST }

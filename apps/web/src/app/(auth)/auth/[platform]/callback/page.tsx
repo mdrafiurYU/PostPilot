@@ -1,39 +1,33 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useRouter, useSearchParams, useParams } from 'next/navigation'
-import { handleOAuthCallback } from '@/lib/api/channels'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { queryClient } from '@/lib/queryClient'
-import type { Platform } from '@/types'
 
 export default function OAuthCallbackPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const params = useParams()
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    const platform = params.platform as Platform
-    const callbackParams: Record<string, string> = {}
-    searchParams.forEach((value, key) => {
-      callbackParams[key] = value
-    })
+    // auth-service performs the token exchange and redirects here with the result.
+    const errorParam = searchParams.get('error')
+    if (errorParam) {
+      setError(errorParam)
+      return
+    }
 
-    handleOAuthCallback(platform, callbackParams)
-      .then(() => {
-        queryClient.invalidateQueries({ queryKey: ['channels'] })
-        router.push('/channels')
-      })
-      .catch(() => {
-        setError('Failed to connect channel. Please try again.')
-      })
-  }, [params.platform, searchParams, router])
+    if (searchParams.get('connected') === '1') {
+      queryClient.invalidateQueries({ queryKey: ['channels'] })
+      router.replace('/channels')
+    }
+  }, [searchParams, router])
 
   if (error) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gray-50">
         <div className="rounded-lg bg-white p-8 shadow text-center">
-          <p className="text-red-600 mb-4">{error}</p>
+          <p className="text-red-600 mb-4">Failed to connect channel: {error}</p>
           <button
             onClick={() => router.push('/channels')}
             className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"

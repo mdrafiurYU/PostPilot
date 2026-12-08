@@ -6,14 +6,25 @@ import jwt from 'jsonwebtoken'
 import http from 'http'
 import net from 'net'
 
+// Capture requests that reach the proxy so header forwarding can be asserted.
+const proxiedRequests: Array<{ url?: string; headers: Record<string, unknown> }> = []
+
 // Mock http-proxy-middleware before importing the app so no real proxying happens
 vi.mock('http-proxy-middleware', () => ({
   createProxyMiddleware: () => {
-    const middleware = (_req: any, res: any) => {
+    const middleware = (
+      req: { url?: string; headers: Record<string, unknown> },
+      res: { status: (code: number) => { json: (body: unknown) => void } },
+    ) => {
+      proxiedRequests.push({ url: req.url, headers: req.headers })
       res.status(200).json({ proxied: true })
     }
     // Provide a no-op upgrade handler so wsProxy instances don't throw
-    middleware.upgrade = (_req: any, socket: any, _head: any) => {
+    middleware.upgrade = (
+      _req: unknown,
+      socket: { write: (data: string) => void; destroy: () => void },
+      _head: unknown,
+    ) => {
       socket.write('HTTP/1.1 101 Switching Protocols\r\n\r\n')
       socket.destroy()
     }
@@ -60,6 +71,25 @@ describe('API Gateway — auth middleware', () => {
     expect(res.body.proxied).toBe(true)
   })
 
+  it('forwards the authenticated creator id downstream', async () => {
+    proxiedRequests.length = 0
+    const token = makeToken({ sub: 'creator-42', creator_id: 'creator-42' })
+    await request(app).get('/assets').set('Authorization', `Bearer ${token}`)
+    expect(proxiedRequests[0]?.headers['x-creator-id']).toBe('creator-42')
+  })
+
+  it.each([
+    '/auth/signup',
+    '/auth/login',
+    '/auth/forgot-password',
+    '/auth/reset-password',
+    '/auth/verify-email',
+    '/auth/resend-verification',
+  ])('allows %s without a token', async (route) => {
+    const res = await request(app).post(route)
+    expect(res.status).toBe(200)
+  })
+
   it('allows /auth/:platform/connect without a token', async () => {
     const res = await request(app).get('/auth/tiktok/connect')
     // Proxy mock returns 200 — no 401
@@ -99,6 +129,28 @@ describe('API Gateway — route proxying', () => {
       expect(res.body.proxied).toBe(true)
     })
   }
+})
+
+describe('API Gateway — CORS', () => {
+  it('answers preflight requests for the web origin', async () => {
+    const res = await request(app)
+      .options('/assets')
+      .set('Origin', 'http://localhost:3001')
+      .set('Access-Control-Request-Method', 'GET')
+      .set('Access-Control-Request-Headers', 'authorization')
+
+    expect(res.status).toBe(204)
+    expect(res.headers['access-control-allow-origin']).toBe('http://localhost:3001')
+    expect(res.headers['access-control-allow-headers']).toContain('Authorization')
+  })
+
+  it('adds the CORS header to actual responses', async () => {
+    const res = await request(app)
+      .get('/health')
+      .set('Origin', 'http://localhost:3001')
+
+    expect(res.headers['access-control-allow-origin']).toBe('http://localhost:3001')
+  })
 })
 
 describe('API Gateway — WebSocket upgrade', () => {

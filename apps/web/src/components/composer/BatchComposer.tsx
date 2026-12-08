@@ -1,7 +1,12 @@
 "use client"
 
 import { useState } from 'react'
+import { useSession } from 'next-auth/react'
+import { useQuery } from '@tanstack/react-query'
 import { createBatch } from '@/lib/api/batches'
+import { createPost } from '@/lib/api/posts'
+import { getAssets, assetsKeys } from '@/lib/api/assets'
+import { getChannels, channelsKeys } from '@/lib/api/channels'
 import { useBatchStatus } from '@/hooks/useBatchStatus'
 import { validateBatchSize } from '@/lib/validation'
 
@@ -34,11 +39,25 @@ function BatchStatusView({ batchId }: { batchId: string }) {
 }
 
 export function BatchComposer() {
+  const { data: session } = useSession()
+  const creatorId = session?.creatorId
   const [posts, setPosts] = useState<PostEntry[]>([emptyPost()])
   const [batchId, setBatchId] = useState<string | null>(null)
   const [batchError, setBatchError] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
+
+  const { data: assets = [] } = useQuery({
+    queryKey: assetsKeys.all,
+    queryFn: async () => (await getAssets(creatorId!, { limit: 200 })).assets,
+    enabled: !!creatorId,
+  })
+
+  const { data: channels = [] } = useQuery({
+    queryKey: channelsKeys.all,
+    queryFn: () => getChannels(creatorId!),
+    enabled: !!creatorId,
+  })
 
   function handleAddPost() {
     const validation = validateBatchSize(posts.length + 1)
@@ -61,16 +80,27 @@ export function BatchComposer() {
     setSubmitError(null)
     const validation = validateBatchSize(posts.length)
     if (!validation.valid) { setSubmitError(validation.error); return }
+    if (!creatorId) { setSubmitError('You must be signed in to create a batch.'); return }
     try {
-      const result = await createBatch({
-        posts: posts.map((p) => ({
-          asset_id: p.assetId,
+      // Create each post first, then group them into a batch.
+      const postIds: string[] = []
+      for (const p of posts) {
+        const post = await createPost({
+          creator_id: creatorId,
           channel_id: p.channelId,
+          asset_id: p.assetId || undefined,
           caption: p.caption,
           scheduled_at: new Date(p.scheduledAt),
-        })),
+        })
+        postIds.push(post.id)
+      }
+
+      const batch = await createBatch({
+        creator_id: creatorId,
+        name: `Batch ${new Date().toLocaleString()}`,
+        post_ids: postIds,
       })
-      setBatchId(result.id)
+      setBatchId(batch.id)
       setSuccess(true)
     } catch (err: unknown) {
       setSubmitError(err instanceof Error ? err.message : 'Failed to create batch.')
@@ -110,12 +140,22 @@ export function BatchComposer() {
                 Remove
               </button>
             </div>
-            <input type="text" value={post.assetId}
+            <select value={post.assetId}
               onChange={(e) => handleChange(index, 'assetId', e.target.value)}
-              className="rounded border border-gray-300 p-2 text-sm" placeholder="Asset ID" />
-            <input type="text" value={post.channelId}
+              className="rounded border border-gray-300 p-2 text-sm">
+              <option value="">— choose an asset —</option>
+              {assets.map((a) => (
+                <option key={a.id} value={a.id}>{a.filename}</option>
+              ))}
+            </select>
+            <select value={post.channelId}
               onChange={(e) => handleChange(index, 'channelId', e.target.value)}
-              className="rounded border border-gray-300 p-2 text-sm" placeholder="Channel ID" />
+              className="rounded border border-gray-300 p-2 text-sm">
+              <option value="">— choose a channel —</option>
+              {channels.map((c) => (
+                <option key={c.id} value={c.id}>{c.platform_username} ({c.platform})</option>
+              ))}
+            </select>
             <textarea value={post.caption}
               onChange={(e) => handleChange(index, 'caption', e.target.value)}
               className="rounded border border-gray-300 p-2 text-sm" rows={2} placeholder="Caption…" />

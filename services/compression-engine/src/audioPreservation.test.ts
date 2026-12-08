@@ -7,7 +7,7 @@ import {
   getAudioConfig,
   AUDIO_BITRATE_KBPS,
 } from './audioPreservation.js'
-import type { AudioChannelLayout, QualityTier } from './audioPreservation.js'
+import type { AudioChannelLayout } from './audioPreservation.js'
 
 describe('AUDIO_BITRATE_KBPS', () => {
   it('standard quality uses 128 kbps', () => {

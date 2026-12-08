@@ -8,6 +8,7 @@ import {
   type TypedProducer,
   type TypedConsumer,
   type EventHandler,
+  type TopicName,
 } from '@postpilot/queue'
 
 import type { PostPilotEvent } from '@postpilot/events'
@@ -18,8 +19,8 @@ let producer: TypedProducer | null = null
 let consumer: TypedConsumer | null = null
 
 const pendingSubscriptions: Array<{
-  eventType: string
-  handler: EventHandler<any>
+  eventType: TopicName
+  handler: EventHandler
 }> = []
 
 async function getProducer(): Promise<TypedProducer> {
@@ -50,7 +51,7 @@ export function subscribe<T extends PostPilotEvent>(
 
   pendingSubscriptions.push({
     eventType,
-    handler,
+    handler: handler as EventHandler,
   })
 }
 
@@ -88,4 +89,19 @@ export async function startConsuming(): Promise<void> {
     )
   }
   await consumer.start()
+}
+
+export async function stopConsuming(): Promise<void> {
+  if (consumer) {
+    await consumer.stop()
+    consumer = null
+  }
+}
+
+export async function disconnect(): Promise<void> {
+  await stopConsuming()
+  if (producer) {
+    await producer.disconnect()
+    producer = null
+  }
 }

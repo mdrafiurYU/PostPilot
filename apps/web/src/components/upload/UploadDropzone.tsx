@@ -1,7 +1,8 @@
 'use client'
 
 import { useRef, useState, DragEvent, ChangeEvent } from 'react'
-import { createAsset } from '@/lib/api/assets'
+import { useSession } from 'next-auth/react'
+import { createAsset, confirmAsset } from '@/lib/api/assets'
 import { validateUploadFile } from '@/lib/validation'
 
 interface UploadDropzoneProps {
@@ -11,6 +12,8 @@ interface UploadDropzoneProps {
 
 export function UploadDropzone({ onUploadComplete, onProgress }: UploadDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null)
+  const { data: session } = useSession()
+  const creatorId = session?.creatorId
   const [isDragging, setIsDragging] = useState(false)
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -28,14 +31,22 @@ export function UploadDropzone({ onUploadComplete, onProgress }: UploadDropzoneP
       return
     }
 
+    if (!creatorId) {
+      setError('You must be signed in to upload.')
+      setPendingFile(null)
+      return
+    }
+
     try {
-      const { asset, presigned_url } = await createAsset({
+      const { asset, uploadUrl } = await createAsset({
         filename: file.name,
-        media_type: file.type.startsWith('video/') ? 'video' : 'image',
-        size_bytes: file.size,
+        file_size_bytes: file.size,
+        creator_id: creatorId,
       })
 
-      await uploadToS3(file, presigned_url, asset.id)
+      await uploadToS3(file, uploadUrl, asset.id)
+      // Kick off the processing pipeline (compression → adaptation → …)
+      await confirmAsset(asset.id)
     } catch {
       setError('Upload failed. Please try again.')
       setProgress(null)

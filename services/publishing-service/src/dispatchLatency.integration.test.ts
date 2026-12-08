@@ -12,11 +12,13 @@ import type { Post, Channel } from '@postpilot/types'
 // ─── Module mocks ─────────────────────────────────────────────────────────────
 
 vi.mock('./db.js', () => ({
-  getScheduledPostsDue: vi.fn(),
+  claimScheduledPostsDue: vi.fn(),
+  requeueStalePublishing: vi.fn().mockResolvedValue(0),
   updatePostStatus: vi.fn().mockResolvedValue(undefined),
   getChannelById: vi.fn(),
   updateChannelStatus: vi.fn().mockResolvedValue(undefined),
   cancelPostsByChannel: vi.fn().mockResolvedValue(undefined),
+  incrementChannelPostCount: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('./messageBus.js', () => ({
@@ -81,7 +83,7 @@ describe('Publishing Service dispatch latency (Req 4.3)', () => {
 
   it('dispatches a post to the platform API within 60 seconds of scheduled_at', async () => {
     // Validates: Requirements 4.3
-    const { getScheduledPostsDue, updatePostStatus, getChannelById } = await import('./db.js')
+    const { claimScheduledPostsDue, updatePostStatus, getChannelById } = await import('./db.js')
     const { publishEvent } = await import('./messageBus.js')
 
     // Record when publishPost is called so we can measure latency
@@ -106,7 +108,7 @@ describe('Publishing Service dispatch latency (Req 4.3)', () => {
     const post = makePost({ scheduled_at: scheduledAt })
     const channel = makeChannel()
 
-    ;(getScheduledPostsDue as ReturnType<typeof vi.fn>).mockResolvedValue([post])
+    ;(claimScheduledPostsDue as ReturnType<typeof vi.fn>).mockResolvedValue([post])
     ;(getChannelById as ReturnType<typeof vi.fn>).mockResolvedValue(channel)
 
     // Use fake timers to control the scheduler loop
@@ -122,7 +124,7 @@ describe('Publishing Service dispatch latency (Req 4.3)', () => {
     vi.useRealTimers()
 
     // The scheduler must have queried for due posts
-    expect(getScheduledPostsDue).toHaveBeenCalledTimes(1)
+    expect(claimScheduledPostsDue).toHaveBeenCalledTimes(1)
 
     // The platform adapter must have been called
     expect(mockAdapter.publishPost).toHaveBeenCalledTimes(1)
@@ -135,8 +137,7 @@ describe('Publishing Service dispatch latency (Req 4.3)', () => {
     const latencyMs = (apiCallTime ?? wallClockStart) - scheduledAt.getTime()
     expect(latencyMs).toBeLessThan(60_000)
 
-    // Post should have been marked publishing then published
-    expect(updatePostStatus).toHaveBeenCalledWith(post.id, 'publishing')
+    // Post was claimed atomically (publishing) and then published
     expect(updatePostStatus).toHaveBeenCalledWith(
       post.id,
       'published',
@@ -154,11 +155,11 @@ describe('Publishing Service dispatch latency (Req 4.3)', () => {
 
   it('scheduler lookahead window is exactly 60 seconds', async () => {
     // Validates: Requirements 4.3
-    // The cutoff passed to getScheduledPostsDue must be now + 60 s so that any
+    // The cutoff passed to claimScheduledPostsDue must be now + 60 s so that any
     // post with scheduled_at within the next 60 s is picked up on the next tick.
-    const { getScheduledPostsDue, getChannelById } = await import('./db.js')
+    const { claimScheduledPostsDue, getChannelById } = await import('./db.js')
 
-    ;(getScheduledPostsDue as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    ;(claimScheduledPostsDue as ReturnType<typeof vi.fn>).mockResolvedValue([])
     ;(getChannelById as ReturnType<typeof vi.fn>).mockResolvedValue(null)
 
     vi.useFakeTimers()
@@ -171,8 +172,8 @@ describe('Publishing Service dispatch latency (Req 4.3)', () => {
 
     vi.useRealTimers()
 
-    expect(getScheduledPostsDue).toHaveBeenCalledTimes(1)
-    const cutoff = (getScheduledPostsDue as ReturnType<typeof vi.fn>).mock.calls[0][0] as Date
+    expect(claimScheduledPostsDue).toHaveBeenCalledTimes(1)
+    const cutoff = (claimScheduledPostsDue as ReturnType<typeof vi.fn>).mock.calls[0][0] as Date
 
     // cutoff should be approximately beforeTick + 10_000 (tick time) + 60_000 (lookahead)
     const expectedCutoff = beforeTick + 10_000 + 60_000
