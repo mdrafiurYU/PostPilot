@@ -71,8 +71,9 @@ export async function insertPost(post: Post): Promise<Post> {
   const result = await pool.query(
     `INSERT INTO posts
       (id, creator_id, channel_id, asset_id, clip_id, caption_id, batch_id,
-       scheduled_at, published_at, platform_post_id, status, retry_count, last_error, created_at, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       scheduled_at, published_at, platform_post_id, status, retry_count, next_retry_at,
+       last_error, created_at, updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
      RETURNING *`,
     [
       post.id,
@@ -87,6 +88,7 @@ export async function insertPost(post: Post): Promise<Post> {
       post.platform_post_id ?? null,
       post.status,
       post.retry_count,
+      post.next_retry_at ?? null,
       post.last_error ?? null,
       post.created_at,
       post.updated_at,

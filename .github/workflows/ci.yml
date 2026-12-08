@@ -38,7 +38,8 @@ jobs:
         run: pnpm -r --workspace-concurrency=1 run test
 
   migrations:
-    name: Migrations (Postgres)    runs-on: ubuntu-latest
+    name: Migrations (Postgres)
+    runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:16
@@ -79,6 +80,16 @@ jobs:
             pnpm migrate:down || break
           done
           pnpm migrate:up
+
+      - name: Run DB-backed service tests
+        env:
+          DATABASE_URL: postgres://postpilot:postpilot@localhost:5432/postpilot
+        run: |
+          pnpm --filter @postpilot/auth-service test
+          pnpm --filter @postpilot/asset-service test
+          pnpm --filter @postpilot/publishing-service test
+          pnpm --filter @postpilot/notification-service test
+          pnpm --filter @postpilot/targeting-engine test
 
   e2e:
     name: Playwright E2E
