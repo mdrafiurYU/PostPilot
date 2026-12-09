@@ -11,7 +11,6 @@ export default defineConfig({
       '@postpilot/publishing-service': resolve(__dirname, '../services/publishing-service/src'),
       '@postpilot/asset-service': resolve(__dirname, '../services/asset-service/src'),
       '@postpilot/logger': resolve(__dirname, '../packages/logger/src/index.ts'),
-      'ioredis': resolve(__dirname, '../node_modules/ioredis'),
     },
   },
   test: {
