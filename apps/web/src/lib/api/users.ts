@@ -1,4 +1,5 @@
 import { apiClient } from '@/lib/apiClient'
+import { MessageResponseSchema, UserProfileSchema, VerifyEmailResponseSchema } from '@postpilot/contracts'
 import type { UserProfile } from '@/types'
 
 export const usersKeys = {
@@ -7,6 +8,7 @@ export const usersKeys = {
 
 export async function getProfile(id: string): Promise<UserProfile> {
   const res = await apiClient.get<UserProfile>(`/auth/users/${id}`)
+  UserProfileSchema.parse(res.data)
   return res.data
 }
 
@@ -15,6 +17,7 @@ export async function updateProfile(
   data: { name?: string; avatar_url?: string | null }
 ): Promise<UserProfile> {
   const res = await apiClient.patch<UserProfile>(`/auth/users/${id}`, data)
+  UserProfileSchema.parse(res.data)
   return res.data
 }
 
@@ -23,6 +26,7 @@ export async function changeEmail(
   data: { new_email: string; current_password: string }
 ): Promise<UserProfile> {
   const res = await apiClient.post<UserProfile>(`/auth/users/${id}/email`, data)
+  UserProfileSchema.parse(res.data)
   return res.data
 }
 
@@ -39,7 +43,7 @@ export async function changePassword(
 
 export async function requestPasswordReset(email: string): Promise<{ message: string }> {
   const res = await apiClient.post<{ message: string }>('/auth/forgot-password', { email })
-  return res.data
+  return MessageResponseSchema.parse(res.data)
 }
 
 export async function resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
@@ -47,15 +51,15 @@ export async function resetPassword(token: string, newPassword: string): Promise
     token,
     new_password: newPassword,
   })
-  return res.data
+  return MessageResponseSchema.parse(res.data)
 }
 
 export async function verifyEmail(token: string): Promise<{ verified: boolean }> {
   const res = await apiClient.post<{ verified: boolean }>('/auth/verify-email', { token })
-  return res.data
+  return VerifyEmailResponseSchema.parse(res.data)
 }
 
 export async function resendVerification(email: string): Promise<{ message: string }> {
   const res = await apiClient.post<{ message: string }>('/auth/resend-verification', { email })
-  return res.data
+  return MessageResponseSchema.parse(res.data)
 }

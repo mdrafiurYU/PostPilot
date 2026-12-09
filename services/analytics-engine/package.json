@@ -9,6 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@postpilot/db": "workspace:*",
     "@postpilot/events": "workspace:*",
     "@postpilot/queue": "workspace:*",
     "@postpilot/types": "workspace:*",

@@ -1,11 +1,6 @@
 import { apiClient } from '@/lib/apiClient'
-import type {
-  DashboardMetrics,
-  DashboardSeriesPoint,
-  Insight,
-  PlatformMetricsSummary,
-  PostMetrics,
-} from '@/types'
+import { AnalyticsDashboardResponseSchema } from '@postpilot/contracts'
+import type { DashboardMetrics, Insight, PostMetrics } from '@/types'
 
 export const analyticsKeys = {
   dashboard: (creatorId: string, range: '7d' | '30d' | '90d') =>
@@ -37,8 +32,6 @@ interface DashboardResponse {
     avg_watch_time_seconds: number | null
     avg_engagement_rate: number | null
   }
-  series?: DashboardSeriesPoint[]
-  by_platform?: PlatformMetricsSummary[]
 }
 
 export async function getDashboard(
@@ -48,7 +41,7 @@ export async function getDashboard(
   const res = await apiClient.get<DashboardResponse>('/analytics/dashboard', {
     params: { creator_id: creatorId, range: RANGE_DAYS[range] },
   })
-  const { aggregate, series, by_platform } = res.data
+  const { aggregate, series, by_platform } = AnalyticsDashboardResponseSchema.parse(res.data)
   return {
     views: aggregate.total_views,
     likes: aggregate.total_likes,

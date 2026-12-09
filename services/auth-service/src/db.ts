@@ -1,22 +1,10 @@
 // PostgreSQL data access for channels, posts, and users
 
-import { Pool } from 'pg'
+import { createPgPool } from '@postpilot/db'
 import bcrypt from 'bcryptjs'
 import type { Channel, Post, Platform } from '@postpilot/types'
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  host: process.env.PGHOST,
-  port: process.env.PGPORT ? parseInt(process.env.PGPORT, 10) : undefined,
-  database: process.env.PGDATABASE,
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD,
-  max: parseInt(process.env.PG_POOL_MAX ?? '10', 10),
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000, // 10s for AWS RDS latency
-  // Enable SSL in production (AWS RDS requires SSL)
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-})
+const pool = createPgPool()
 
 function rowToChannel(row: Record<string, unknown>): Channel {
   return {

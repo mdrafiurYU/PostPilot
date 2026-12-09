@@ -1,6 +1,6 @@
 // Database access for the Targeting Engine
 
-import { Pool } from 'pg'
+import { createPgPool } from '@postpilot/db'
 import type { Channel, HashtagSuggestion, Platform } from '@postpilot/types'
 
 export interface PostRow {
@@ -8,18 +8,7 @@ export interface PostRow {
   channel_id: string
 }
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  host: process.env.PGHOST,
-  port: process.env.PGPORT ? parseInt(process.env.PGPORT, 10) : undefined,
-  database: process.env.PGDATABASE,
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD,
-  max: parseInt(process.env.PG_POOL_MAX ?? '10', 10),
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000, // 10s for AWS RDS latency
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-})
+const pool = createPgPool()
 
 export async function getChannel(channelId: string): Promise<Channel | null> {
   const result = await pool.query<Channel>(

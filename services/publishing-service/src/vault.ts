@@ -5,21 +5,10 @@ const logger = createLogger('publishing-service')
 // Tokens are keyed by vault_key (e.g. 'postpilot/channels/{channelId}/tokens').
 // Falls back to stub tokens in dev/test when no DB record exists.
 
-import { Pool } from 'pg'
+import { createPgPool } from '@postpilot/db'
 import type { OAuthTokens } from './platformAdapters.js'
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  host: process.env.PGHOST,
-  port: process.env.PGPORT ? parseInt(process.env.PGPORT, 10) : undefined,
-  database: process.env.PGDATABASE,
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD,
-  max: parseInt(process.env.PG_POOL_MAX ?? '10', 10),
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-})
+const pool = createPgPool()
 
 // ─── In-memory cache ───────────────────────────────────────────────────────
 

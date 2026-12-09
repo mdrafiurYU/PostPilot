@@ -9,6 +9,7 @@ import {
   toQueueName,
   toDlqName,
   createQueueClient,
+  createServiceMessageBus,
 } from './index.js'
 import { TOPICS } from '@postpilot/events'
 
@@ -111,5 +112,38 @@ describe('Queue client creation', () => {
     // Should default to process.env.REDIS_URL or 'redis://localhost:6379'
     expect(client.redisUrl).toBeDefined()
     expect(typeof client.redisUrl).toBe('string')
+  })
+})
+
+// ─── 5. Service message bus ──────────────────────────────────────────────────
+
+describe('Service message bus', () => {
+  it('throws when subscribing before startConsuming by default', () => {
+    const bus = createServiceMessageBus({ consumes: [TOPICS.POST_PUBLISHED] })
+    expect(() => bus.subscribe(TOPICS.POST_PUBLISHED, async () => undefined)).toThrow(
+      '[messageBus] call startConsuming() before subscribe()'
+    )
+  })
+
+  it('buffers early subscriptions when subscribeBeforeStart is buffer', () => {
+    const bus = createServiceMessageBus({ subscribeBeforeStart: 'buffer' })
+    expect(() => bus.subscribe(TOPICS.POST_PUBLISHED, async () => undefined)).not.toThrow()
+  })
+
+  it('simulateEvent resolves without a consumer', async () => {
+    const bus = createServiceMessageBus()
+    await expect(
+      bus.simulateEvent({
+        eventId: 'evt-1',
+        occurredAt: new Date().toISOString(),
+        type: TOPICS.POST_PUBLISHED,
+        payload: {
+          postId: 'post-1',
+          channelId: 'chan-1',
+          publishedAt: new Date().toISOString(),
+          platformPostId: 'platform-1',
+        },
+      })
+    ).resolves.toBeUndefined()
   })
 })

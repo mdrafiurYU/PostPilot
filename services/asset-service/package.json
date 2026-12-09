@@ -9,6 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@postpilot/db": "workspace:*",
     "@google-cloud/storage": "^7.0.0",
     "@postpilot/events": "workspace:*",
     "@postpilot/queue": "workspace:*",

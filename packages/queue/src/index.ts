@@ -357,6 +357,142 @@ export async function closeHealthRedis(): Promise<void> {
   }
 }
 
+// ─── Service message bus ──────────────────────────────────────────────────
+
+/** Minimal logger surface used by the service message bus. */
+export interface MessageBusLogger {
+  info(message: string): void
+  warn(message: string): void
+}
+
+export interface ServiceMessageBusOptions {
+  /** Topics consumed by the service. Omit for producer-only services. */
+  consumes?: TopicName[]
+  /** 'default' falls back to redis://localhost:6379; 'required' throws when REDIS_URL is unset. */
+  redisUrl?: 'default' | 'required'
+  /** subscribe() before startConsuming(): 'throw' or buffer until the consumer starts. */
+  subscribeBeforeStart?: 'throw' | 'buffer'
+  /** Validate the Redis connection before creating the producer. */
+  ensureQueuesOnProducer?: boolean
+  /** startConsuming() when a consumer already exists: recreate, ignore, or warn and ignore. */
+  repeatedStart?: 'recreate' | 'ignore' | 'warn'
+  /** Logger for lifecycle messages. Defaults to a no-op logger. */
+  logger?: MessageBusLogger
+}
+
+export interface ServiceMessageBus {
+  publishEvent(event: PostPilotEvent): Promise<void>
+  subscribe<T extends PostPilotEvent>(eventType: T['type'], handler: EventHandler<T>): void
+  startConsuming(): Promise<void>
+  stopConsuming(): Promise<void>
+  disconnect(): Promise<void>
+  simulateEvent(event: PostPilotEvent): Promise<void>
+}
+
+const noopLogger: MessageBusLogger = {
+  info: () => undefined,
+  warn: () => undefined,
+}
+
+/**
+ * Build the standard producer/consumer wiring shared by every service.
+ * Options capture the per-service policies that already existed in each
+ * messageBus module (Redis URL fallback, early subscriptions, logging).
+ */
+export function createServiceMessageBus(
+  options: ServiceMessageBusOptions = {}
+): ServiceMessageBus {
+  const queueClient = createQueueClient()
+  const logger = options.logger ?? noopLogger
+  const pendingSubscriptions: Array<{ eventType: TopicName; handler: EventHandler }> = []
+
+  let producer: TypedProducer | null = null
+  let consumer: TypedConsumer | null = null
+
+  async function getProducer(): Promise<TypedProducer> {
+    if (!producer) {
+      if (options.ensureQueuesOnProducer) await ensureQueues(queueClient)
+      producer = createProducer(queueClient)
+    }
+    return producer
+  }
+
+  async function stopConsuming(): Promise<void> {
+    if (consumer) {
+      await consumer.stop()
+      consumer = null
+    }
+  }
+
+  return {
+    async publishEvent(event: PostPilotEvent): Promise<void> {
+      const p = await getProducer()
+      await p.publish(event)
+    },
+
+    subscribe<T extends PostPilotEvent>(eventType: T['type'], handler: EventHandler<T>): void {
+      if (consumer) {
+        consumer.subscribe(eventType, handler)
+        return
+      }
+      if (options.subscribeBeforeStart !== 'buffer') {
+        throw new Error('[messageBus] call startConsuming() before subscribe()')
+      }
+      pendingSubscriptions.push({ eventType, handler: handler as EventHandler })
+    },
+
+    async startConsuming(): Promise<void> {
+      if (consumer) {
+        if (options.repeatedStart === 'warn') logger.warn('[messageBus] consumer already started')
+        if (options.repeatedStart !== 'recreate') return
+      }
+
+      await ensureQueues(queueClient)
+
+      let redisUrl: string
+      if (options.redisUrl === 'required') {
+        if (!process.env.REDIS_URL) {
+          throw new Error('REDIS_URL environment variable is required')
+        }
+        redisUrl = process.env.REDIS_URL
+      } else {
+        redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379'
+      }
+
+      consumer = createConsumer(queueClient, {
+        queues: options.consumes ?? [],
+        idempotencyStore: new RedisIdempotencyStore(redisUrl),
+      })
+
+      for (const subscription of pendingSubscriptions) {
+        consumer.subscribe(subscription.eventType, subscription.handler)
+      }
+      pendingSubscriptions.length = 0
+
+      await consumer.start()
+      logger.info('[messageBus] consumer started')
+    },
+
+    stopConsuming,
+
+    async disconnect(): Promise<void> {
+      await stopConsuming()
+      if (producer) {
+        await producer.disconnect()
+        producer = null
+      }
+    },
+
+    async simulateEvent(_event: PostPilotEvent): Promise<void> {
+      if (!consumer) {
+        logger.warn('[messageBus] no consumer active')
+        return
+      }
+      logger.warn('[messageBus] simulateEvent is for local dev only')
+    },
+  }
+}
+
 // ─── Re-exports ────────────────────────────────────────────────────────────
 
 export { TOPICS } from '@postpilot/events'

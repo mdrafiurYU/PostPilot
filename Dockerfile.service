@@ -27,6 +27,8 @@ COPY packages/types/package.json       ./packages/types/
 COPY packages/events/package.json      ./packages/events/
 COPY packages/logger/package.json      ./packages/logger/
 COPY packages/queue/package.json       ./packages/queue/
+COPY packages/db/package.json          ./packages/db/
+COPY packages/contracts/package.json   ./packages/contracts/
 COPY services/${SERVICE_NAME}/package.json ./services/${SERVICE_NAME}/
 
 RUN pnpm install --frozen-lockfile
@@ -40,6 +42,8 @@ RUN pnpm --filter @postpilot/types     run build
 RUN pnpm --filter @postpilot/events    run build
 RUN pnpm --filter @postpilot/logger    run build
 RUN pnpm --filter @postpilot/queue      run build
+RUN pnpm --filter @postpilot/db         run build
+RUN pnpm --filter @postpilot/contracts  run build
 RUN pnpm --filter @postpilot/${SERVICE_NAME} run build
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
@@ -56,6 +60,8 @@ COPY packages/types/package.json       ./packages/types/
 COPY packages/events/package.json      ./packages/events/
 COPY packages/logger/package.json      ./packages/logger/
 COPY packages/queue/package.json       ./packages/queue/
+COPY packages/db/package.json          ./packages/db/
+COPY packages/contracts/package.json   ./packages/contracts/
 COPY services/${SERVICE_NAME}/package.json ./services/${SERVICE_NAME}/
 
 RUN pnpm install --frozen-lockfile --prod
@@ -66,18 +72,22 @@ COPY --from=builder /app/packages/types/dist   ./packages/types/dist/
 COPY --from=builder /app/packages/events/dist  ./packages/events/dist/
 COPY --from=builder /app/packages/logger/dist  ./packages/logger/dist/
 COPY --from=builder /app/packages/queue/dist     ./packages/queue/dist/
+COPY --from=builder /app/packages/db/dist        ./packages/db/dist/
+COPY --from=builder /app/packages/contracts/dist ./packages/contracts/dist/
 COPY --from=builder /app/services/${SERVICE_NAME}/dist ./services/${SERVICE_NAME}/dist
 
 RUN mkdir -p /app/node_modules/@postpilot && \
     ln -s /app/packages/types /app/node_modules/@postpilot/types && \
     ln -s /app/packages/events /app/node_modules/@postpilot/events && \
     ln -s /app/packages/logger /app/node_modules/@postpilot/logger && \
-    ln -s /app/packages/queue /app/node_modules/@postpilot/queue
+    ln -s /app/packages/queue /app/node_modules/@postpilot/queue && \
+    ln -s /app/packages/db /app/node_modules/@postpilot/db && \
+    ln -s /app/packages/contracts /app/node_modules/@postpilot/contracts
 
  ENV NODE_ENV=production
  ENV PORT=${SERVICE_PORT}
  ENV SERVICE_NAME=${SERVICE_NAME}
- ENV NODE_PATH=/app/node_modules:/app/packages/logger/node_modules:/app/packages/queue/node_modules
+ ENV NODE_PATH=/app/node_modules:/app/packages/logger/node_modules:/app/packages/queue/node_modules:/app/packages/db/node_modules:/app/packages/contracts/node_modules
 
  EXPOSE ${SERVICE_PORT}
 

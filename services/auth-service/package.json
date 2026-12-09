@@ -9,7 +9,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@postpilot/db": "workspace:*",
     "@google-cloud/secret-manager": "^5.0.0",
+    "@postpilot/contracts": "workspace:*",
     "@postpilot/events": "workspace:*",
     "@postpilot/logger": "workspace:*",
     "@postpilot/queue": "workspace:*",

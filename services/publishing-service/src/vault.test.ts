@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const mockQuery = vi.fn()
 
-vi.mock('pg', () => ({
-  Pool: vi.fn().mockImplementation(() => ({
+vi.mock('@postpilot/db', () => ({
+  createPgPool: vi.fn().mockImplementation(() => ({
     query: mockQuery,
   })),
 }))

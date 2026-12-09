@@ -55,6 +55,8 @@ echo "Building shared packages..."
 pnpm --filter @postpilot/types run build --silent 2>/dev/null || true
 pnpm --filter @postpilot/events run build --silent 2>/dev/null || true
 pnpm --filter @postpilot/queue run build --silent 2>/dev/null || true
+pnpm --filter @postpilot/db run build --silent 2>/dev/null || true
+pnpm --filter @postpilot/contracts run build --silent 2>/dev/null || true
 echo ""
 
 # ── 2. Backend service unit tests ────────────────────────────────────────────

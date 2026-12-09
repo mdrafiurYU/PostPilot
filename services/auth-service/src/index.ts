@@ -7,6 +7,7 @@ const logger = createLogger('auth-service')
 import express, { type Express } from 'express'
 import type { Request, Response } from 'express'
 import type { Platform } from '@postpilot/types'
+import { SignupRequestSchema, LoginRequestSchema } from '@postpilot/contracts'
 import bcrypt from 'bcryptjs'
 import {
   getOAuthConfig,
@@ -125,21 +126,17 @@ function isEmailThrottled(email: string): boolean {
 // ─── POST /auth/signup ─────────────────────────────────────────────────────────
 // Creates a new user account with email/password.
 app.post('/auth/signup', async (req: Request, res: Response) => {
-  const { email, password, name } = req.body as { email?: string; password?: string; name?: string }
+  const body = req.body as { email?: string; password?: string; name?: string }
 
-  if (!email || !password) {
+  if (!body.email || !body.password) {
     return res.status(400).json({ error: 'Email and password are required' })
   }
 
-  // Basic email format validation
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return res.status(400).json({ error: 'Invalid email format' })
+  const parsed = SignupRequestSchema.safeParse(body)
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid request' })
   }
-
-  // Password strength: minimum 6 characters
-  if (password.length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters' })
-  }
+  const { email, password, name } = parsed.data
 
   try {
     // Check for existing user
@@ -170,11 +167,17 @@ app.post('/auth/signup', async (req: Request, res: Response) => {
 // ─── POST /auth/login ─────────────────────────────────────────────────────────
 // Verifies email/password and returns user info (no JWT). NextAuth will create session.
 app.post('/auth/login', async (req: Request, res: Response) => {
-  const { email, password } = req.body as { email?: string; password?: string }
+  const body = req.body as { email?: string; password?: string }
 
-  if (!email || !password) {
+  if (!body.email || !body.password) {
     return res.status(400).json({ error: 'Email and password are required' })
   }
+
+  const parsed = LoginRequestSchema.safeParse(body)
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid request' })
+  }
+  const { email, password } = parsed.data
 
   try {
     const user = await getUserByEmail(email)

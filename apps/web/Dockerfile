@@ -16,6 +16,7 @@ COPY tsconfig.base.json ./
 COPY packages/types/package.json       ./packages/types/
 COPY packages/events/package.json      ./packages/events/
 COPY packages/queue/package.json         ./packages/queue/
+COPY packages/contracts/package.json     ./packages/contracts/
 COPY apps/web/package.json ./apps/web/
 
 RUN pnpm install --frozen-lockfile
@@ -30,6 +31,7 @@ ENV NODE_ENV=production
 
 # Build shared packages then the web app
 RUN pnpm --filter @postpilot/types run build
+RUN pnpm --filter @postpilot/contracts run build
 RUN pnpm --filter @postpilot/web run build
 
 # ── Runtime ───────────────────────────────────────────────────────────────────

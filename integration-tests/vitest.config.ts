@@ -16,5 +16,7 @@ export default defineConfig({
   },
   test: {
     globals: false,
+    // Include benchmarks (default pattern only matches .test/.spec).
+    include: ['src/**/*.{test,spec,bench}.ts'],
   },
 })

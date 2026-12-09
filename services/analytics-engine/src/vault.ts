@@ -3,7 +3,7 @@
 // auth-service writes OAuth tokens under `postpilot/channels/{channelId}/tokens`;
 // analytics-engine reads them here to fetch platform metrics.
 
-import { Pool } from 'pg'
+import { createPgPool } from '@postpilot/db'
 
 export interface OAuthTokens {
   access_token: string
@@ -11,18 +11,7 @@ export interface OAuthTokens {
   expires_at: number // unix timestamp ms
 }
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  host: process.env.PGHOST,
-  port: process.env.PGPORT ? parseInt(process.env.PGPORT, 10) : undefined,
-  database: process.env.PGDATABASE,
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD,
-  max: parseInt(process.env.PG_POOL_MAX ?? '10', 10),
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-})
+const pool = createPgPool()
 
 const memStore = new Map<string, OAuthTokens>()
 

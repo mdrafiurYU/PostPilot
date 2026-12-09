@@ -1,21 +1,14 @@
 import { apiClient } from '@/lib/apiClient'
+import {
+  MarkAllReadResponseSchema,
+  NotificationPreferencesSchema,
+  ServiceNotificationListSchema,
+  type ServiceNotification,
+} from '@postpilot/contracts'
 import type { NotificationMessage, NotificationType } from '@/types'
 
 export const notificationsKeys = {
   all: ['notifications'] as const,
-}
-
-/** Shape returned by notification-service. */
-interface ServiceNotification {
-  id: string
-  creator_id: string
-  type: string
-  channel: 'in_app' | 'push' | 'email'
-  title: string
-  body: string
-  metadata: Record<string, unknown>
-  read: boolean
-  created_at: string
 }
 
 const TYPE_MAP: Record<string, NotificationType> = {
@@ -44,7 +37,7 @@ function toNotificationMessage(n: ServiceNotification): NotificationMessage {
     message: n.body || n.title,
     resource_type,
     resource_id,
-    created_at: n.created_at,
+    created_at: typeof n.created_at === 'string' ? n.created_at : n.created_at.toISOString(),
     read: n.read,
   }
 }
@@ -53,7 +46,8 @@ export async function getNotifications(creatorId: string): Promise<NotificationM
   const res = await apiClient.get<ServiceNotification[]>('/notifications', {
     params: { creatorId },
   })
-  return res.data.map(toNotificationMessage)
+  const notifications = ServiceNotificationListSchema.parse(res.data)
+  return notifications.map(toNotificationMessage)
 }
 
 export async function markRead(id: string): Promise<void> {
@@ -64,7 +58,7 @@ export async function markAllRead(creatorId: string): Promise<number> {
   const res = await apiClient.patch<{ updated: number }>('/notifications/read-all', null, {
     params: { creatorId },
   })
-  return res.data.updated
+  return MarkAllReadResponseSchema.parse(res.data).updated
 }
 
 export interface NotificationPreferences {
@@ -79,12 +73,12 @@ export async function getPreferences(creatorId: string): Promise<NotificationPre
   const res = await apiClient.get<NotificationPreferences>('/notification-preferences', {
     params: { creatorId },
   })
-  return res.data
+  return NotificationPreferencesSchema.parse(res.data)
 }
 
 export async function updatePreferences(
   prefs: Omit<NotificationPreferences, 'creator_id'> & { creator_id?: string }
 ): Promise<NotificationPreferences> {
   const res = await apiClient.put<NotificationPreferences>('/notification-preferences', prefs)
-  return res.data
+  return NotificationPreferencesSchema.parse(res.data)
 }

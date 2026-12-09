@@ -1,4 +1,5 @@
 import { apiClient } from '@/lib/apiClient'
+import { AssetPageSchema, AssetSchema, CreateAssetResponseSchema } from '@postpilot/contracts'
 import type { Asset, Adaptation, Clip } from '@/types'
 
 export const assetsKeys = {
@@ -34,11 +35,13 @@ export async function getAssets(
       ...(mediaType ? { media_type: mediaType } : {}),
     },
   })
+  AssetPageSchema.parse(res.data)
   return res.data
 }
 
 export async function getAssetById(id: string): Promise<Asset> {
   const res = await apiClient.get<Asset>(`/assets/${id}`)
+  AssetSchema.parse(res.data)
   return res.data
 }
 
@@ -48,6 +51,7 @@ export async function createAsset(data: {
   creator_id: string
 }): Promise<{ asset: Asset; uploadUrl: string }> {
   const res = await apiClient.post<{ asset: Asset; uploadUrl: string }>('/assets', data)
+  CreateAssetResponseSchema.parse(res.data)
   return res.data
 }
 
