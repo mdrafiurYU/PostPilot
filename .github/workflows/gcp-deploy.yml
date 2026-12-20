@@ -32,7 +32,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 10.33.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -94,13 +94,14 @@ jobs:
         shell: bash
         env:
           GCP_REGION: ${{ secrets.GCP_REGION }}
+          GCP_PROJECT_NUMBER: ${{ secrets.GCP_PROJECT_NUMBER }}
           ARTIFACT_REPO: ${{ secrets.ARTIFACT_REPO }}
         run: |
           set -euo pipefail
 
           gcloud builds submit \
             --config cloudbuild.yaml \
-            --substitutions=_GCP_REGION=${GCP_REGION},_ARTIFACT_REPO=${ARTIFACT_REPO},_IMAGE_TAG=${GITHUB_SHA}
+            --substitutions=_GCP_REGION=${GCP_REGION},_ARTIFACT_REPO=${ARTIFACT_REPO},_IMAGE_TAG=${GITHUB_SHA},_WEB_API_URL=https://api-gateway-${GCP_PROJECT_NUMBER}.${GCP_REGION}.run.app
 
       - name: Make deploy script executable
         run: chmod +x ./scripts/deploy-gcp.sh
@@ -110,6 +111,8 @@ jobs:
         env:
           IMAGE_TAG: latest
           VPC_CONNECTOR: ${{ secrets.VPC_CONNECTOR }}
+          VPC_NETWORK: ${{ secrets.VPC_NETWORK }}
+          VPC_SUBNET: ${{ secrets.VPC_SUBNET }}
           CLOUDSQL_INSTANCES: ${{ secrets.CLOUDSQL_INSTANCES }}
         run: |
           set -euo pipefail
@@ -119,7 +122,9 @@ jobs:
 
           FLAGS=()
 
-          if [[ -n "${VPC_CONNECTOR}" ]]; then
+          if [[ -n "${VPC_NETWORK}" && -n "${VPC_SUBNET}" ]]; then
+            FLAGS+=(--network "${VPC_NETWORK}" --subnet "${VPC_SUBNET}" --vpc-egress private-ranges-only)
+          elif [[ -n "${VPC_CONNECTOR}" ]]; then
             FLAGS+=(--vpc-connector "${VPC_CONNECTOR}")
           fi
 
@@ -148,17 +153,24 @@ jobs:
           REDIS_URL: ${{ secrets.REDIS_URL }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           GCS_BUCKET: ${{ secrets.GCS_BUCKET }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 
           VPC_CONNECTOR: ${{ secrets.VPC_CONNECTOR }}
+          VPC_NETWORK: ${{ secrets.VPC_NETWORK }}
+          VPC_SUBNET: ${{ secrets.VPC_SUBNET }}
           CLOUDSQL_INSTANCES: ${{ secrets.CLOUDSQL_INSTANCES }}
+          CORS_ORIGIN: https://web-${{ secrets.GCP_PROJECT_NUMBER }}.${{ secrets.GCP_REGION }}.run.app
+          # Cloud SQL through the Auth Proxy unix socket does not accept SSL.
+          PGSSLMODE: disable
 
         run: |
           set -euo pipefail
 
           FLAGS=()
 
-          if [[ -n "${VPC_CONNECTOR}" ]]; then
+          if [[ -n "${VPC_NETWORK}" && -n "${VPC_SUBNET}" ]]; then
+            FLAGS+=(--network "${VPC_NETWORK}" --subnet "${VPC_SUBNET}" --vpc-egress private-ranges-only)
+          elif [[ -n "${VPC_CONNECTOR}" ]]; then
             FLAGS+=(--vpc-connector "${VPC_CONNECTOR}")
           fi
 

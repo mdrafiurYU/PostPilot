@@ -2,7 +2,7 @@ import { createLogger } from '@postpilot/logger'
 const logger = createLogger('repurposing-engine')
 
 // Caption generation module for the Repurposing Engine
-// Calls Groq llama-3.3-70b-versatile to generate platform-appropriate captions for each clip.
+// Calls the OpenRouter chat completions API to generate platform-appropriate captions for each clip.
 
 import { randomUUID } from 'crypto'
 import type { Clip, Caption, Platform } from '@postpilot/types'
@@ -59,7 +59,7 @@ ${hashtagString}`
 
 // ─── LLM caption generation ───────────────────────────────────────────────
 
-interface GroqChatResponse {
+interface OpenRouterChatResponse {
   choices: Array<{
     message: {
       content: string
@@ -68,8 +68,8 @@ interface GroqChatResponse {
 }
 
 /**
- * Calls Groq llama-3.3-70b-versatile to generate a platform-appropriate caption for a clip.
- * Returns a stub caption when GROQ_API_KEY is not set.
+ * Calls the OpenRouter chat completions API to generate a platform-appropriate caption for a clip.
+ * Returns a stub caption when OPENROUTER_API_KEY is not set.
  */
 export async function generateCaption(
   clip: Clip,
@@ -77,11 +77,11 @@ export async function generateCaption(
   hashtags: string[],
   transcriptionText: string
 ): Promise<string> {
-  const apiKey = process.env.GROQ_API_KEY
+  const apiKey = process.env.OPENROUTER_API_KEY
 
   if (!apiKey) {
     logger.info(
-      `[captionGeneration] GROQ_API_KEY not set — returning stub caption for clip ${clip.id} on ${platform}`
+      `[captionGeneration] OPENROUTER_API_KEY not set — returning stub caption for clip ${clip.id} on ${platform}`
     )
     const stubText = `Check out this amazing clip! Perfect for ${platform}. Duration: ${clip.duration_seconds}s.`
     return buildCaptionWithHashtags(stubText, hashtags, platform)
@@ -104,14 +104,14 @@ ${hashtagHint}
 
 Write only the caption text. No explanations, no quotes around the output.`
 
-  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: 'llama-3.3-70b-versatile',
+      model: process.env.OPENROUTER_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free',
       messages: [{ role: 'user', content: prompt }],
       max_tokens: Math.min(Math.ceil(charLimit / 3), 2048),
       temperature: 0.7,
@@ -120,10 +120,10 @@ Write only the caption text. No explanations, no quotes around the output.`
 
   if (!response.ok) {
     const errorText = await response.text()
-    throw new Error(`Groq API error ${response.status}: ${errorText}`)
+    throw new Error(`OpenRouter API error ${response.status}: ${errorText}`)
   }
 
-  const data = (await response.json()) as GroqChatResponse
+  const data = (await response.json()) as OpenRouterChatResponse
   const rawCaption = data.choices[0]?.message?.content?.trim() ?? ''
 
   // Enforce character limit as a safety net even if the model respected it

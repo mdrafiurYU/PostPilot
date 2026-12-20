@@ -592,7 +592,8 @@ app.get('/ready', async (_req: Request, res: Response) => {
     await pingDatabase()
     await pingRedis()
     res.json({ status: 'ready', service: 'auth-service' })
-  } catch {
+  } catch (err) {
+    logger.error({ err }, 'readiness check failed')
     res.status(503).json({ status: 'not_ready', service: 'auth-service' })
   }
 })

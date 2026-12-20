@@ -14,7 +14,14 @@ export function createPgPool(): Pool {
     max: parseInt(process.env.PG_POOL_MAX ?? '10', 10),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000, // 10s for AWS RDS latency
-    // Enable SSL in production (AWS RDS requires SSL)
-    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
+    // Enable SSL in production (AWS RDS requires SSL), unless the target
+    // explicitly opts out with PGSSLMODE=disable (e.g. Cloud SQL through the
+    // Cloud SQL Auth Proxy unix socket, which is already encrypted).
+    ssl:
+      process.env.PGSSLMODE === 'disable'
+        ? false
+        : process.env.NODE_ENV === 'production'
+          ? { rejectUnauthorized: false }
+          : false,
   })
 }

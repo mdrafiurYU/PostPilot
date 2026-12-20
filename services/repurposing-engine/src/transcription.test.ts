@@ -16,9 +16,9 @@ const SAMPLE_TRANSCRIPTION: TranscriptionResult = {
 }
 
 describe('transcribeAudio', () => {
-  it('returns stub transcription when GROQ_API_KEY is not set', async () => {
-    const original = process.env.GROQ_API_KEY
-    delete process.env.GROQ_API_KEY
+  it('returns stub transcription when OPENROUTER_API_KEY is not set', async () => {
+    const original = process.env.OPENROUTER_API_KEY
+    delete process.env.OPENROUTER_API_KEY
 
     const result = await transcribeAudio('assets/video.mp4', 'asset-123')
 
@@ -27,11 +27,11 @@ describe('transcribeAudio', () => {
     expect(result.segments.length).toBeGreaterThan(0)
     expect(result.segments[0]).toMatchObject({ start: expect.any(Number), end: expect.any(Number), text: expect.any(String) })
 
-    if (original !== undefined) process.env.GROQ_API_KEY = original
+    if (original !== undefined) process.env.OPENROUTER_API_KEY = original
   })
 
   it('stub segments have non-negative start times', async () => {
-    delete process.env.GROQ_API_KEY
+    delete process.env.OPENROUTER_API_KEY
     const result = await transcribeAudio('assets/video.mp4', 'asset-456')
     for (const seg of result.segments) {
       expect(seg.start).toBeGreaterThanOrEqual(0)
@@ -154,17 +154,17 @@ describe('uploadSubtitles', () => {
   })
 })
 
-describe('transcribeAudio — Groq Whisper integration', () => {
-  const originalKey = process.env.GROQ_API_KEY
+describe('transcribeAudio — OpenRouter speech-to-text integration', () => {
+  const originalKey = process.env.OPENROUTER_API_KEY
 
   afterEach(() => {
     vi.restoreAllMocks()
-    if (originalKey === undefined) delete process.env.GROQ_API_KEY
-    else process.env.GROQ_API_KEY = originalKey
+    if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY
+    else process.env.OPENROUTER_API_KEY = originalKey
   })
 
-  it('uploads downloaded audio buffer as FormData file to Groq Whisper API', async () => {
-    process.env.GROQ_API_KEY = 'test-groq-key'
+  it('uploads downloaded audio buffer as FormData file to the OpenRouter transcription API', async () => {
+    process.env.OPENROUTER_API_KEY = 'test-openrouter-key'
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -180,14 +180,14 @@ describe('transcribeAudio — Groq Whisper integration', () => {
     expect(result.text).toBe('Real transcribed speech')
     expect(result.segments).toEqual([{ start: 0, end: 2.1, text: 'Real transcribed speech' }])
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://api.groq.com/openai/v1/audio/transcriptions',
+      'https://openrouter.ai/api/v1/audio/transcriptions',
       expect.objectContaining({
         method: 'POST',
-        headers: { Authorization: 'Bearer test-groq-key' },
+        headers: { Authorization: 'Bearer test-openrouter-key' },
       }),
     )
     const body = fetchMock.mock.calls[0][1]?.body as FormData
     expect(body.get('file')).toBeTruthy()
-    expect(body.get('model')).toBe('whisper-large-v3-turbo')
+    expect(body.get('model')).toBe('openai/whisper-1')
   })
 })

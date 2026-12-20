@@ -2,7 +2,7 @@ import { createLogger } from '@postpilot/logger'
 const logger = createLogger('repurposing-engine')
 
 // Speech-to-text transcription module for the Repurposing Engine
-// Uses Groq Whisper API (whisper-large-v3-turbo) for audio transcription
+// Uses the OpenRouter speech-to-text API for audio transcription
 
 import { uploadStringToS3, downloadBufferFromS3 } from './s3.js'
 
@@ -31,17 +31,17 @@ interface WhisperVerboseResponse {
 }
 
 /**
- * Transcribe audio from an S3 asset using Groq Whisper.
- * Falls back to a stub when GROQ_API_KEY is not set (for testing).
+ * Transcribe audio from an S3 asset using the OpenRouter speech-to-text API.
+ * Falls back to a stub when OPENROUTER_API_KEY is not set (for testing).
  */
 export async function transcribeAudio(
   assetS3Key: string,
   assetId: string
 ): Promise<TranscriptionResult> {
-  const apiKey = process.env.GROQ_API_KEY
+  const apiKey = process.env.OPENROUTER_API_KEY
 
   if (!apiKey) {
-    logger.info(`[transcription] GROQ_API_KEY not set — returning stub transcription for asset ${assetId}`)
+    logger.info(`[transcription] OPENROUTER_API_KEY not set — returning stub transcription for asset ${assetId}`)
     return {
       text: 'This is a stub transcription for testing purposes.',
       segments: [
@@ -52,16 +52,16 @@ export async function transcribeAudio(
     }
   }
 
-  logger.info(`[transcription] transcribing asset ${assetId} via Groq Whisper API`)
+  logger.info(`[transcription] transcribing asset ${assetId} via OpenRouter speech-to-text API`)
 
   const audioBuffer = await downloadBufferFromS3(assetS3Key)
   const formData = new FormData()
-  formData.append('file', new Blob([new Uint8Array(audioBuffer)], { type: 'video/mp4' }), 'audio.mp4')
-  formData.append('model', 'whisper-large-v3-turbo')
+  formData.append('file', new Blob([new Uint8Array(audioBuffer)], { type: 'audio/mp4' }), 'audio.mp4')
+  formData.append('model', process.env.OPENROUTER_STT_MODEL ?? 'openai/whisper-1')
   formData.append('response_format', 'verbose_json')
   formData.append('language', 'en')
 
-  const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+  const response = await fetch('https://openrouter.ai/api/v1/audio/transcriptions', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -71,7 +71,7 @@ export async function transcribeAudio(
 
   if (!response.ok) {
     const errorText = await response.text()
-    throw new Error(`Groq Whisper API error ${response.status}: ${errorText}`)
+    throw new Error(`OpenRouter transcription API error ${response.status}: ${errorText}`)
   }
 
   const data = (await response.json()) as WhisperVerboseResponse

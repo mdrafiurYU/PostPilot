@@ -16,8 +16,14 @@
 # Optional:
 #   SERVICE
 #   VPC_CONNECTOR
+#   VPC_NETWORK
+#   VPC_SUBNET
 #   CLOUDSQL_INSTANCES
 #   CLOUD_RUN_SA
+#   CORS_ORIGIN
+#
+# Use either a Serverless VPC Access connector (--vpc-connector) or
+# Direct VPC egress (--network + --subnet), not both.
 #
 # Usage:
 #   ./deploy-gcp.sh
@@ -49,7 +55,7 @@ REDIS_URL="${REDIS_URL:?REDIS_URL is required}"
 JWT_SECRET="${JWT_SECRET:?JWT_SECRET is required}"
 
 GCS_BUCKET="${GCS_BUCKET:?GCS_BUCKET is required}"
-GROQ_API_KEY="${GROQ_API_KEY:-}"
+OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
 
 #######################################
 # Parse arguments
@@ -64,6 +70,18 @@ while [[ $# -gt 0 ]]; do
       VPC_ARGS+=(--vpc-connector "$2")
       shift 2
       ;;
+    --network)
+      VPC_ARGS+=(--network "$2")
+      shift 2
+      ;;
+    --subnet)
+      VPC_ARGS+=(--subnet "$2")
+      shift 2
+      ;;
+    --vpc-egress)
+      VPC_ARGS+=(--vpc-egress "$2")
+      shift 2
+      ;;
     --add-cloudsql-instances)
       CLOUDSQL_ARGS+=(--add-cloudsql-instances "$2")
       shift 2
@@ -75,6 +93,7 @@ Usage:
 
 Options:
   --vpc-connector NAME
+  --network NETWORK --subnet SUBNET [--vpc-egress MODE]
   --add-cloudsql-instances INSTANCE
 EOF
       exit 0
@@ -131,13 +150,17 @@ deploy_service() {
     "REDIS_URL=${REDIS_URL}"
   )
 
+  if [[ -n "${PGSSLMODE:-}" ]]; then
+    ENV_ARGS+=("PGSSLMODE=${PGSSLMODE}")
+  fi
+
   ####################################
   # Service specific configuration
   ####################################
 
   case "${SERVICE_NAME}" in
     api-gateway)
-      local ASSET_URL AUTH_URL PUBLISHING_URL TARGETING_URL ANALYTICS_URL NOTIFICATION_URL WEB_URL
+      local ASSET_URL AUTH_URL PUBLISHING_URL TARGETING_URL ANALYTICS_URL NOTIFICATION_URL WEB_URL CORS_ORIGINS
       ASSET_URL=$(get_service_url asset-service)
       AUTH_URL=$(get_service_url auth-service)
       PUBLISHING_URL=$(get_service_url publishing-service)
@@ -146,9 +169,14 @@ deploy_service() {
       NOTIFICATION_URL=$(get_service_url notification-service)
       WEB_URL=$(get_service_url web)
 
+      # Prefer an explicitly configured origin (e.g. the stable
+      # https://<service>-<project-number>.<region>.run.app URL or a custom
+      # domain); otherwise use the URL Cloud Run reports for the web service.
+      CORS_ORIGINS="${CORS_ORIGIN:-${WEB_URL}}"
+
       ENV_ARGS+=(
         "JWT_SECRET=${JWT_SECRET}"
-        "CORS_ORIGIN=${WEB_URL}"
+        "CORS_ORIGIN=${CORS_ORIGINS}"
         "ASSET_SERVICE_URL=${ASSET_URL}"
         "AUTH_SERVICE_URL=${AUTH_URL}"
         "PUBLISHING_SERVICE_URL=${PUBLISHING_URL}"
@@ -165,7 +193,7 @@ deploy_service() {
 
       if [[ "${SERVICE_NAME}" == "repurposing-engine" ]]; then
         ENV_ARGS+=(
-          "GROQ_API_KEY=${GROQ_API_KEY}"
+          "OPENROUTER_API_KEY=${OPENROUTER_API_KEY}"
           "GCS_PUBLIC_URL=https://storage.googleapis.com/${GCS_BUCKET}"
         )
       fi
@@ -173,7 +201,7 @@ deploy_service() {
 
     analytics-engine)
       ENV_ARGS+=(
-        "GROQ_API_KEY=${GROQ_API_KEY}"
+        "OPENROUTER_API_KEY=${OPENROUTER_API_KEY}"
       )
       ;;
 

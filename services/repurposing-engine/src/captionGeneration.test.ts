@@ -158,7 +158,7 @@ describe('buildCaptionWithHashtags', () => {
 describe('generateCaptionsForClip', () => {
   beforeEach(() => {
     // Ensure no real API key is set so we use the stub path
-    delete process.env.GROQ_API_KEY
+    delete process.env.OPENROUTER_API_KEY
   })
 
   it('returns one caption per platform (5 total)', async () => {

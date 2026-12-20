@@ -3,7 +3,7 @@
  * System End-to-End Test Suite — PostPilot
  *
  * Covers the full stack: backend pipeline + frontend API contract + cross-cutting concerns.
- * All heavy I/O (FFmpeg, S3, DB, platform APIs, Groq) is mocked.
+ * All heavy I/O (FFmpeg, S3, DB, platform APIs, OpenRouter) is mocked.
  * The test exercises every major requirement from both specs.
  *
  * Backend requirements: 1.1–1.7, 2.1–2.7, 3.1–3.6, 4.1–4.8, 5.1–5.6, 6.1–6.6, 7.1–7.11

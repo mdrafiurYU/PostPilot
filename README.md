@@ -34,7 +34,7 @@ postpilot/
 - Node.js >= 20
 - pnpm >= 9 (`npm install -g pnpm`)
 - Docker + Docker Compose
-- Groq API key (free at [console.groq.com](https://console.groq.com))
+- OpenRouter API key (free at [openrouter.ai/keys](https://openrouter.ai/keys))
 - Google Cloud SDK (gcloud CLI) (for deployment)
 
 ## Quick Start
@@ -94,7 +94,9 @@ Key variables:
 
 | Variable | Used by | Description |
 |---|---|---|
-| `GROQ_API_KEY` | repurposing-engine, analytics-engine | AI captions, insights, transcription |
+| `OPENROUTER_API_KEY` | repurposing-engine, analytics-engine | AI captions, insights, transcription |
+| `OPENROUTER_MODEL` | repurposing-engine, analytics-engine | Chat model (default: `nvidia/nemotron-3.5-super-vl:free`) |
+| `OPENROUTER_STT_MODEL` | repurposing-engine | Speech-to-text model (default: `openai/whisper-1`) |
 | `DATABASE_URL` | all services | PostgreSQL connection string |
 | `REDIS_URL` | all services | Redis for message queue (BullMQ) and idempotency |
 | `QUEUE_PREFIX` | all services | Prefix for queue names (default: `postpilot`) |

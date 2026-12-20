@@ -9,9 +9,9 @@ import type { PostMetrics, Insight, InsightFactor } from '@postpilot/types'
 import { getPostById, getChannelById, insertInsight, getInsightByPostId } from './db.js'
 
 // ─── LLM stub ─────────────────────────────────────────────────────────────────
-// Production: calls Groq llama-3.3-70b-versatile for structured insight generation.
+// Production: calls the OpenRouter chat completions API for structured insight generation.
 
-interface GroqChatResponse {
+interface OpenRouterChatResponse {
   choices: Array<{
     message: {
       content: string
@@ -30,11 +30,11 @@ interface LLMInsightResponse {
 }
 
 async function callLLM(prompt: string): Promise<LLMInsightResponse> {
-  const apiKey = process.env.GROQ_API_KEY
+  const apiKey = process.env.OPENROUTER_API_KEY
 
   if (!apiKey) {
-    // Stub: returns deterministic factors when GROQ_API_KEY is not set
-    logger.info('[analytics-engine] GROQ_API_KEY not set — returning stub insight')
+    // Stub: returns deterministic factors when OPENROUTER_API_KEY is not set
+    logger.info('[analytics-engine] OPENROUTER_API_KEY not set — returning stub insight')
     return {
       factors: [
         {
@@ -60,16 +60,16 @@ async function callLLM(prompt: string): Promise<LLMInsightResponse> {
     }
   }
 
-  logger.info('[analytics-engine] calling Groq for insight generation')
+  logger.info('[analytics-engine] calling OpenRouter for insight generation')
 
-  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: 'llama-3.3-70b-versatile',
+      model: process.env.OPENROUTER_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free',
       messages: [
         {
           role: 'system',
@@ -84,16 +84,16 @@ async function callLLM(prompt: string): Promise<LLMInsightResponse> {
 
   if (!response.ok) {
     const errorText = await response.text()
-    throw new Error(`Groq API error ${response.status}: ${errorText}`)
+    throw new Error(`OpenRouter API error ${response.status}: ${errorText}`)
   }
 
-  const data = (await response.json()) as GroqChatResponse
+  const data = (await response.json()) as OpenRouterChatResponse
   const raw = data.choices[0]?.message?.content?.trim() ?? '{}'
 
   try {
     return JSON.parse(raw) as LLMInsightResponse
   } catch {
-    throw new Error(`[analytics-engine] failed to parse Groq insight response: ${raw}`)
+    throw new Error(`[analytics-engine] failed to parse OpenRouter insight response: ${raw}`)
   }
 }
 

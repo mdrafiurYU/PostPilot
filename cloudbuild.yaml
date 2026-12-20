@@ -12,6 +12,8 @@ substitutions:
   _GCP_REGION: northamerica-northeast1
   _ARTIFACT_REPO: postpilot-images
   _IMAGE_TAG: latest
+  # Baked into the Next.js client bundle at build time.
+  _WEB_API_URL: https://api.postpilot.io
 
 steps:
   - id: build-base-image
@@ -170,6 +172,7 @@ steps:
     args:
       - build
       - --build-arg=BASE_IMAGE=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/postpilot-base:${_IMAGE_TAG}
+      - --build-arg=NEXT_PUBLIC_API_URL=${_WEB_API_URL}
       - -f=apps/web/Dockerfile
       - -t=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/web:${_IMAGE_TAG}
       - -t=${_GCP_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/web:latest
