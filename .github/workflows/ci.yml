@@ -71,6 +71,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build shared packages
+        run: |
+          pnpm --filter @postpilot/types run build
+          pnpm --filter @postpilot/events run build
+          pnpm --filter @postpilot/logger run build
+          pnpm --filter @postpilot/queue run build
+          pnpm --filter @postpilot/db run build
+          pnpm --filter @postpilot/contracts run build
+
       - name: Apply all migrations
         run: pnpm migrate:up
 
