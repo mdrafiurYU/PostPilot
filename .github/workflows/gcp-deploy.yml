@@ -93,6 +93,7 @@ jobs:
       - name: Build and push images (Cloud Build)
         shell: bash
         env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
           GCP_REGION: ${{ secrets.GCP_REGION }}
           GCP_PROJECT_NUMBER: ${{ secrets.GCP_PROJECT_NUMBER }}
           ARTIFACT_REPO: ${{ secrets.ARTIFACT_REPO }}
@@ -101,6 +102,7 @@ jobs:
 
           gcloud builds submit \
             --config cloudbuild.yaml \
+            --gcs-log-dir=gs://${GCP_PROJECT_ID}_cloudbuild/logs \
             --substitutions=_GCP_REGION=${GCP_REGION},_ARTIFACT_REPO=${ARTIFACT_REPO},_IMAGE_TAG=${GITHUB_SHA},_WEB_API_URL=https://api-gateway-${GCP_PROJECT_NUMBER}.${GCP_REGION}.run.app
 
       - name: Make deploy script executable
