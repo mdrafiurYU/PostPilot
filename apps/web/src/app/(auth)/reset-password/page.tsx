@@ -3,13 +3,21 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useMutation } from '@tanstack/react-query'
+import { Check, Eye, EyeOff } from 'lucide-react'
 import { resetPassword } from '@/lib/api/users'
+import { AuthCard } from '@/components/auth/AuthCard'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { cn } from '@/lib/utils'
 
 export default function ResetPasswordPage() {
   const [token, setToken] = useState<string | null>(null)
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
 
   // Read the token from the URL without useSearchParams (avoids Suspense).
   useEffect(() => {
@@ -19,6 +27,9 @@ export default function ResetPasswordPage() {
   const mutation = useMutation({
     mutationFn: () => resetPassword(token!, password),
   })
+
+  const passwordLongEnough = password.length >= 6
+  const passwordsMatch = confirm.length > 0 && password === confirm
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -35,79 +46,107 @@ export default function ResetPasswordPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
-      <div className="w-full max-w-md rounded-lg bg-white p-8 shadow">
-        <h1 className="mb-2 text-2xl font-semibold text-gray-900">Choose a new password</h1>
-
-        {token === '' ? (
-          <div className="space-y-4">
-            <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600">
-              This reset link is invalid or incomplete. Request a new one.
-            </p>
-            <Link
-              href="/forgot-password"
-              className="block text-center text-sm text-indigo-600 hover:underline"
-            >
-              Request a new reset link
-            </Link>
-          </div>
-        ) : mutation.isSuccess ? (
-          <div className="space-y-4">
-            <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">
-              {mutation.data.message}
-            </p>
-            <Link href="/login" className="block text-center text-sm text-indigo-600 hover:underline">
-              Sign in
-            </Link>
-          </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-700">
-                New password
-              </label>
-              <input
+    <AuthCard title="Choose a new password" description="Pick a strong password for your account.">
+      {token === '' ? (
+        <div className="space-y-4">
+          <p
+            role="alert"
+            className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600"
+          >
+            This reset link is invalid or incomplete. Request a new one.
+          </p>
+          <Button asChild variant="outline" className="w-full">
+            <Link href="/forgot-password">Request a new reset link</Link>
+          </Button>
+        </div>
+      ) : mutation.isSuccess ? (
+        <div className="space-y-4">
+          <p className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+            {mutation.data.message}
+          </p>
+          <Button asChild variant="outline" className="w-full">
+            <Link href="/login">Sign in</Link>
+          </Button>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="password">New password</Label>
+            <div className="relative">
+              <Input
                 id="password"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 autoComplete="new-password"
+                className="pr-10"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                aria-describedby="password-requirement"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((value) => !value)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 transition-colors hover:text-gray-600"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
             </div>
-            <div>
-              <label htmlFor="confirm" className="block text-sm font-medium text-gray-700">
-                Confirm new password
-              </label>
-              <input
+            <p
+              id="password-requirement"
+              className={cn(
+                'flex items-center gap-1 text-xs',
+                passwordLongEnough ? 'text-green-600' : 'text-gray-500',
+              )}
+            >
+              {passwordLongEnough && <Check className="h-3 w-3" />}
+              At least 6 characters
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="confirm">Confirm new password</Label>
+            <div className="relative">
+              <Input
                 id="confirm"
-                type="password"
+                type={showConfirm ? 'text' : 'password'}
                 autoComplete="new-password"
+                className="pr-10"
                 required
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}
-                className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
               />
+              <button
+                type="button"
+                onClick={() => setShowConfirm((value) => !value)}
+                aria-label={showConfirm ? 'Hide password' : 'Show password'}
+                className="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 transition-colors hover:text-gray-600"
+              >
+                {showConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
             </div>
-
-            {(error || mutation.isError) && (
-              <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">
-                {error ??
-                  'This reset link is invalid or has expired. Request a new one.'}
+            {passwordsMatch && (
+              <p className="flex items-center gap-1 text-xs text-green-600">
+                <Check className="h-3 w-3" />
+                Passwords match
               </p>
             )}
+          </div>
 
-            <button
-              type="submit"
-              disabled={mutation.isPending}
-              className="w-full rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+          {(error || mutation.isError) && (
+            <p
+              role="alert"
+              className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600"
             >
-              {mutation.isPending ? 'Updating…' : 'Update password'}
-            </button>
-          </form>
-        )}
-      </div>
-    </div>
+              {error ?? 'This reset link is invalid or has expired. Request a new one.'}
+            </p>
+          )}
+
+          <Button type="submit" className="w-full" disabled={mutation.isPending}>
+            {mutation.isPending ? 'Updating…' : 'Update password'}
+          </Button>
+        </form>
+      )}
+    </AuthCard>
   )
 }

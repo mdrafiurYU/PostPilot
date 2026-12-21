@@ -2,7 +2,10 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { Loader2 } from 'lucide-react'
 import { queryClient } from '@/lib/queryClient'
+import { AuthCard } from '@/components/auth/AuthCard'
+import { Button } from '@/components/ui/button'
 
 export default function OAuthCallbackPage() {
   const router = useRouter()
@@ -25,26 +28,22 @@ export default function OAuthCallbackPage() {
 
   if (error) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gray-50">
-        <div className="rounded-lg bg-white p-8 shadow text-center">
-          <p className="text-red-600 mb-4">Failed to connect channel: {error}</p>
-          <button
-            onClick={() => router.push('/channels')}
-            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-          >
-            Back to Channels
-          </button>
-        </div>
-      </div>
+      <AuthCard
+        title="Couldn't connect channel"
+        description={`We couldn't connect your channel: ${error}`}
+      >
+        <Button className="w-full" onClick={() => router.push('/channels')}>
+          Back to Channels
+        </Button>
+      </AuthCard>
     )
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50">
-      <div className="text-center">
-        <div className="mb-4 h-8 w-8 animate-spin rounded-full border-4 border-blue-600 border-t-transparent mx-auto" />
-        <p className="text-gray-600">Connecting your channel…</p>
+    <AuthCard title="Connecting your channel" description="This only takes a moment.">
+      <div className="flex justify-center py-2">
+        <Loader2 className="h-8 w-8 animate-spin text-indigo-600" />
       </div>
-    </div>
+    </AuthCard>
   )
 }

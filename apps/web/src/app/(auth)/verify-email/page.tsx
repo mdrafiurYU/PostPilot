@@ -2,7 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { CheckCircle2, Loader2, XCircle } from 'lucide-react'
 import { verifyEmail } from '@/lib/api/users'
+import { AuthCard } from '@/components/auth/AuthCard'
+import { Button } from '@/components/ui/button'
 
 type Status = 'verifying' | 'success' | 'error'
 
@@ -31,41 +34,41 @@ export default function VerifyEmailPage() {
       })
   }, [])
 
+  const title =
+    status === 'success'
+      ? 'Email verified'
+      : status === 'error'
+        ? 'Verification failed'
+        : 'Verifying your email'
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
-      <div className="w-full max-w-md rounded-lg bg-white p-8 text-center shadow">
-        {status === 'verifying' && (
-          <>
-            <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-indigo-600 border-t-transparent" />
-            <p className="text-sm text-gray-600">Verifying your email…</p>
-          </>
-        )}
-
-        {status === 'success' && (
-          <>
-            <h1 className="mb-2 text-2xl font-semibold text-gray-900">Email verified</h1>
-            <p className="mb-6 text-sm text-gray-500">
-              Your email address is confirmed. You can now use PostPilot.
-            </p>
-            <Link
-              href="/dashboard"
-              className="inline-block rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-            >
-              Go to dashboard
-            </Link>
-          </>
-        )}
-
-        {status === 'error' && (
-          <>
-            <h1 className="mb-2 text-2xl font-semibold text-gray-900">Verification failed</h1>
-            <p className="mb-6 text-sm text-gray-500">{message}</p>
-            <Link href="/login" className="text-sm text-indigo-600 hover:underline">
-              Back to sign in
-            </Link>
-          </>
-        )}
+    <AuthCard
+      title={title}
+      description={
+        status === 'verifying'
+          ? 'Hang tight while we confirm your email address.'
+          : status === 'success'
+            ? 'Your email address is confirmed. You can now use PostPilot.'
+            : message
+      }
+    >
+      <div className="flex justify-center py-2">
+        {status === 'verifying' && <Loader2 className="h-8 w-8 animate-spin text-indigo-600" />}
+        {status === 'success' && <CheckCircle2 className="h-10 w-10 text-green-500" />}
+        {status === 'error' && <XCircle className="h-10 w-10 text-red-500" />}
       </div>
-    </div>
+
+      {status === 'success' && (
+        <Button asChild className="mt-2 w-full">
+          <Link href="/dashboard">Go to dashboard</Link>
+        </Button>
+      )}
+
+      {status === 'error' && (
+        <Button asChild variant="outline" className="mt-2 w-full">
+          <Link href="/login">Back to sign in</Link>
+        </Button>
+      )}
+    </AuthCard>
   )
 }
