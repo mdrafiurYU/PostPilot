@@ -7,6 +7,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
+import { ToastProvider } from '@/components/ui/toast'
 import type { UserProfile } from '@/types'
 
 vi.mock('next-auth/react', () => ({
@@ -62,7 +63,9 @@ function renderPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
-      <SettingsPage />
+      <ToastProvider>
+        <SettingsPage />
+      </ToastProvider>
     </QueryClientProvider>,
   )
 }
@@ -104,7 +107,7 @@ describe('Settings / profile page', () => {
         avatar_url: null,
       })
     })
-    expect(await screen.findByText('Saved.')).toBeInTheDocument()
+    expect(await screen.findByText('Profile saved')).toBeInTheDocument()
   })
 
   it('offers to resend verification for an unverified email', async () => {
@@ -149,6 +152,6 @@ describe('Settings / profile page', () => {
         new_password: 'newsecret1',
       })
     })
-    expect(await screen.findByText('Password changed successfully.')).toBeInTheDocument()
+    expect(await screen.findByText('Password changed')).toBeInTheDocument()
   })
 })

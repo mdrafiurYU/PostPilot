@@ -45,17 +45,28 @@ export default function NotificationCenter() {
     }
   }, [open, resetUnread])
 
-  // Close dropdown on outside click
+  // Close on outside click or Escape.
   useEffect(() => {
+    if (!open) return
+
     function handleClickOutside(e: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setOpen(false)
       }
     }
-    if (open) {
-      document.addEventListener('mousedown', handleClickOutside)
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setOpen(false)
+        dropdownRef.current?.querySelector<HTMLElement>('button')?.focus()
+      }
     }
-    return () => document.removeEventListener('mousedown', handleClickOutside)
+
+    document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
   }, [open])
 
   return (
@@ -76,7 +87,11 @@ export default function NotificationCenter() {
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-80 bg-white border border-gray-200 rounded-lg shadow-lg z-50 overflow-hidden">
+        <div
+          role="dialog"
+          aria-label="Notifications"
+          className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg"
+        >
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
             <h2 className="text-sm font-semibold text-gray-800">Notifications</h2>
@@ -119,7 +134,7 @@ export default function NotificationCenter() {
             <div className="px-4 py-2 border-t border-gray-100 bg-gray-50">
               <Link
                 href="/notifications"
-                className="text-xs text-blue-600 hover:underline"
+                className="text-xs text-indigo-600 hover:underline"
                 onClick={() => setOpen(false)}
               >
                 View all notifications

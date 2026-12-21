@@ -3,10 +3,15 @@
 import { lazy, Suspense, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSession } from 'next-auth/react'
+import { BarChart3 } from 'lucide-react'
 import type { DashboardSeriesPoint } from '@/types'
 import { analyticsKeys, getDashboard } from '@/lib/api/analytics'
 import { formatMetric } from '@/lib/validation'
 import MetricCard from '@/components/analytics/MetricCard'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { EmptyState } from '@/components/ui/empty-state'
+import { Skeleton } from '@/components/ui/skeleton'
 
 // Recharts is heavy; load the chart only when this page renders.
 const MetricChart = lazy(() => import('@/components/analytics/MetricChart'))
@@ -49,6 +54,7 @@ export default function AnalyticsPage() {
     date: point.date,
     value: point[metric],
   }))
+  const hasSeries = chartData.length > 0
 
   function exportCsv() {
     const series = data?.series ?? []
@@ -75,20 +81,23 @@ export default function AnalyticsPage() {
   }
 
   return (
-    <div className="p-6 flex flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold text-gray-900">Analytics</h1>
+    <div className="flex flex-col gap-6 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold text-gray-900">Analytics</h1>
+          <p className="mt-1 text-sm text-gray-500">Performance across your published posts.</p>
+        </div>
         <div className="flex gap-1 rounded-lg border border-gray-200 bg-white p-1">
           {RANGES.map((r) => (
-            <button
+            <Button
               key={r}
+              size="sm"
+              variant={range === r ? 'default' : 'ghost'}
               onClick={() => setRange(r)}
-              className={`rounded px-3 py-1 text-sm font-medium transition-colors ${
-                range === r ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:bg-gray-100'
-              }`}
+              aria-pressed={range === r}
             >
               {r}
-            </button>
+            </Button>
           ))}
         </div>
       </div>
@@ -96,20 +105,15 @@ export default function AnalyticsPage() {
       {isError && (
         <div className="flex items-center gap-3">
           <p className="text-sm text-red-600">Failed to load analytics.</p>
-          <button
-            onClick={() => refetch()}
-            className="text-sm px-3 py-1.5 rounded border border-gray-300 hover:bg-gray-50"
-          >
+          <Button variant="outline" size="sm" onClick={() => refetch()}>
             Retry
-          </button>
+          </Button>
         </div>
       )}
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         {isLoading ? (
-          Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="h-20 rounded-lg bg-gray-100 animate-pulse" />
-          ))
+          Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-20" />)
         ) : (
           <>
             <MetricCard name="Views" value={data?.views} />
@@ -127,7 +131,7 @@ export default function AnalyticsPage() {
           <h2 className="text-sm font-semibold text-gray-700">By platform</h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {data.by_platform.map((p) => (
-              <div key={p.platform} className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+              <Card key={p.platform} className="p-4">
                 <p className="mb-2 text-sm font-semibold capitalize text-gray-900">{p.platform}</p>
                 <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-gray-600">
                   <dt>Views</dt>
@@ -135,7 +139,9 @@ export default function AnalyticsPage() {
                   <dt>Likes</dt>
                   <dd className="text-right font-medium text-gray-800">{formatMetric(p.likes)}</dd>
                   <dt>Comments</dt>
-                  <dd className="text-right font-medium text-gray-800">{formatMetric(p.comments)}</dd>
+                  <dd className="text-right font-medium text-gray-800">
+                    {formatMetric(p.comments)}
+                  </dd>
                   <dt>Shares</dt>
                   <dd className="text-right font-medium text-gray-800">{formatMetric(p.shares)}</dd>
                   <dt>Engagement</dt>
@@ -143,49 +149,48 @@ export default function AnalyticsPage() {
                     {p.engagement_rate != null ? `${(p.engagement_rate * 100).toFixed(2)}%` : 'N/A'}
                   </dd>
                 </dl>
-              </div>
+              </Card>
             ))}
           </div>
         </section>
       )}
 
-      <div className="flex flex-col gap-3">
+      <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1">
             {SERIES_METRICS.map((m) => (
-              <button
+              <Button
                 key={m.key}
+                size="sm"
+                variant={metric === m.key ? 'default' : 'outline'}
                 onClick={() => setMetric(m.key)}
                 aria-pressed={metric === m.key}
-                className={`rounded-full px-3 py-1 text-sm font-medium transition-colors ${
-                  metric === m.key
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'
-                }`}
               >
                 {m.label}
-              </button>
+              </Button>
             ))}
           </div>
-          <button
-            onClick={exportCsv}
-            disabled={!data?.series?.length}
-            className="rounded border border-gray-300 px-3 py-1 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-40"
-          >
+          <Button variant="outline" size="sm" onClick={exportCsv} disabled={!hasSeries}>
             Export CSV
-          </button>
+          </Button>
         </div>
 
-        <Suspense
-          fallback={<div className="h-[268px] animate-pulse rounded-lg bg-gray-100" />}
-        >
-          <MetricChart
-            data={chartData}
-            metricName={`${activeMetric.label} trend`}
-            valueFormatter={activeMetric.formatValue}
+        {!isLoading && !isError && !hasSeries ? (
+          <EmptyState
+            icon={BarChart3}
+            title="No analytics yet"
+            description="Publish a post and connect a channel to see performance here."
           />
-        </Suspense>
-      </div>
+        ) : (
+          <Suspense fallback={<Skeleton className="h-[268px] rounded-lg" />}>
+            <MetricChart
+              data={chartData}
+              metricName={`${activeMetric.label} trend`}
+              valueFormatter={activeMetric.formatValue}
+            />
+          </Suspense>
+        )}
+      </section>
     </div>
   )
 }

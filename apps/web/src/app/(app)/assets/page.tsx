@@ -4,13 +4,38 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSession } from 'next-auth/react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import { Image as ImageIcon, Video } from 'lucide-react'
 import { getAssets, assetsKeys } from '@/lib/api/assets'
 import { getAssetStatusDisplay } from '@/lib/validation'
 import { UploadDropzone } from '@/components/upload/UploadDropzone'
 import { UploadProgress } from '@/components/upload/UploadProgress'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
+import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { Asset } from '@/types'
 
 const PAGE_SIZE = 20
+
+const STATUS_OPTIONS = [
+  'uploading',
+  'uploaded',
+  'compressing',
+  'compressed',
+  'adapting',
+  'adapted',
+  'repurposing',
+  'ready',
+  'failed',
+]
+
+function statusVariant(status: string): 'success' | 'destructive' | 'default' {
+  if (status === 'ready') return 'success'
+  if (status === 'failed') return 'destructive'
+  return 'default'
+}
 
 function AssetListItem({ asset }: { asset: Asset }) {
   const { label } = getAssetStatusDisplay(asset.status)
@@ -19,21 +44,23 @@ function AssetListItem({ asset }: { asset: Asset }) {
     month: 'short',
     day: 'numeric',
   })
+  const isVideo = asset.media_type === 'video'
 
   return (
     <Link
       href={`/assets/${asset.id}`}
-      className="flex items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 hover:bg-gray-50 transition-colors"
+      className="flex items-center gap-3 rounded-lg border border-gray-200 bg-white px-4 py-3 transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
     >
-      <span className="font-medium text-gray-900 truncate">{asset.filename}</span>
-      <div className="flex items-center gap-3 ml-4 shrink-0">
-        <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+        {isVideo ? <Video className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}
+      </span>
+      <span className="min-w-0 flex-1 truncate font-medium text-gray-900">{asset.filename}</span>
+      <div className="ml-2 flex shrink-0 items-center gap-2 sm:gap-3">
+        <Badge variant="secondary" className="hidden capitalize sm:inline-flex">
           {asset.media_type}
-        </span>
-        <span className="text-xs text-gray-400">{date}</span>
-        <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-700">
-          {label}
-        </span>
+        </Badge>
+        <span className="hidden text-xs text-gray-400 sm:inline">{date}</span>
+        <Badge variant={statusVariant(asset.status)}>{label}</Badge>
       </div>
     </Link>
   )
@@ -82,13 +109,15 @@ export default function AssetsPage() {
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-8">
-      <h1 className="mb-6 text-2xl font-semibold text-gray-900">Assets</h1>
+      <div className="mb-6">
+        <h1 className="text-2xl font-semibold text-gray-900">Assets</h1>
+        <p className="mt-1 text-sm text-gray-500">
+          Upload media once and reuse it across every platform.
+        </p>
+      </div>
 
       <div className="mb-6">
-        <UploadDropzone
-          onUploadComplete={handleUploadComplete}
-          onProgress={setUploadProgress}
-        />
+        <UploadDropzone onUploadComplete={handleUploadComplete} onProgress={setUploadProgress} />
         {uploadProgress !== null && (
           <div className="mt-3">
             <UploadProgress progress={uploadProgress} />
@@ -96,47 +125,37 @@ export default function AssetsPage() {
         )}
       </div>
 
-      <div className="mb-4 flex flex-wrap gap-2">
-        <input
+      <div className="mb-4 flex flex-col gap-2 sm:flex-row">
+        <Input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search by filename…"
           aria-label="Search assets"
-          className="min-w-[200px] flex-1 rounded border border-gray-300 px-3 py-1.5 text-sm"
+          className="flex-1"
         />
-        <select
+        <Select
+          containerClassName="w-full sm:w-44"
           value={statusFilter}
           onChange={(e) => {
             setStatusFilter(e.target.value)
             setOffset(0)
           }}
           aria-label="Filter by status"
-          className="rounded border border-gray-300 px-3 py-1.5 text-sm"
         >
           <option value="">All statuses</option>
-          {[
-            'uploading',
-            'uploaded',
-            'compressing',
-            'compressed',
-            'adapting',
-            'adapted',
-            'repurposing',
-            'ready',
-            'failed',
-          ].map((s) => (
-            <option key={s} value={s}>
-              {getAssetStatusDisplay(s).label}
+          {STATUS_OPTIONS.map((status) => (
+            <option key={status} value={status}>
+              {getAssetStatusDisplay(status).label}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       {isLoading && (
-        <div className="space-y-3">
+        <div className="space-y-2">
           {[0, 1, 2].map((i) => (
-            <div key={i} className="h-14 rounded-lg bg-gray-200 animate-pulse" />
+            <Skeleton key={i} className="h-[58px] rounded-lg" />
           ))}
         </div>
       )}
@@ -144,16 +163,20 @@ export default function AssetsPage() {
       {isError && (
         <div className="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           <span>Failed to load assets.</span>
-          <button onClick={() => refetch()} className="underline hover:no-underline">
+          <Button variant="link" size="sm" className="h-auto p-0 text-red-700" onClick={() => refetch()}>
             Retry
-          </button>
+          </Button>
         </div>
       )}
 
       {!isLoading && !isError && (
         <div className="space-y-2">
           {assets.length === 0 && (
-            <p className="text-sm text-gray-500">No assets yet. Upload one above.</p>
+            <EmptyState
+              icon={ImageIcon}
+              title="No assets yet"
+              description="Upload a video or image above to get started."
+            />
           )}
           {assets.map((asset) => (
             <AssetListItem key={asset.id} asset={asset} />
@@ -167,20 +190,22 @@ export default function AssetsPage() {
             Showing {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}
           </span>
           <div className="flex gap-2">
-            <button
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => setOffset((o) => Math.max(o - PAGE_SIZE, 0))}
               disabled={offset === 0 || isFetching}
-              className="rounded border border-gray-300 px-3 py-1.5 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Previous
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => setOffset((o) => o + PAGE_SIZE)}
               disabled={offset + PAGE_SIZE >= total || isFetching}
-              className="rounded border border-gray-300 px-3 py-1.5 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Next
-            </button>
+            </Button>
           </div>
         </div>
       )}

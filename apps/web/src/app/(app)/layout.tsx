@@ -1,7 +1,13 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
+import {
+  DropdownMenu,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuLink,
+} from '@/components/ui/dropdown-menu'
 import { usePathname } from 'next/navigation'
 import {
   BarChart3,
@@ -113,72 +119,36 @@ function NavLinks({ pathname, onNavigate }: { pathname: string; onNavigate?: () 
 }
 
 function UserMenu({ email, name }: { email?: string | null; name?: string | null }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
   const initial = (name || email || '?').charAt(0).toUpperCase()
 
-  useEffect(() => {
-    if (!open) return
-    function handlePointerDown(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [open])
-
   return (
-    <div className="relative" ref={ref}>
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label="Account menu"
-        className="flex items-center gap-1.5 rounded-full p-1 pr-1.5 transition-colors hover:bg-gray-100"
-      >
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700">
-          {initial}
-        </span>
-        <ChevronDown className="h-4 w-4 text-gray-400" />
-      </button>
-
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 z-50 mt-2 w-56 rounded-lg border border-gray-200 bg-white p-1 shadow-lg"
+    <DropdownMenu
+      trigger={
+        <button
+          type="button"
+          aria-label="Account menu"
+          className="flex items-center gap-1.5 rounded-full p-1 pr-1.5 transition-colors hover:bg-gray-100"
         >
-          <div className="border-b border-gray-100 px-3 py-2">
-            {name && <p className="truncate text-sm font-medium text-gray-900">{name}</p>}
-            <p className="truncate text-xs text-gray-500">{email}</p>
-          </div>
-          <Link
-            href="/settings"
-            role="menuitem"
-            onClick={() => setOpen(false)}
-            className="mt-1 flex items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
-          >
-            <Settings className="h-4 w-4" />
-            Settings
-          </Link>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => signOut({ callbackUrl: '/login' })}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
-          >
-            <LogOut className="h-4 w-4" />
-            Sign out
-          </button>
-        </div>
-      )}
-    </div>
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700">
+            {initial}
+          </span>
+          <ChevronDown className="h-4 w-4 text-gray-400" />
+        </button>
+      }
+    >
+      <DropdownMenuLabel className="border-b border-gray-100">
+        {name && <p className="truncate text-sm font-medium text-gray-900">{name}</p>}
+        <p className="truncate text-xs text-gray-500">{email}</p>
+      </DropdownMenuLabel>
+      <DropdownMenuLink href="/settings" className="mt-1">
+        <Settings className="h-4 w-4" />
+        Settings
+      </DropdownMenuLink>
+      <DropdownMenuItem onClick={() => signOut({ callbackUrl: '/login' })}>
+        <LogOut className="h-4 w-4" />
+        Sign out
+      </DropdownMenuItem>
+    </DropdownMenu>
   )
 }
 

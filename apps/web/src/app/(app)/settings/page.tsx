@@ -17,15 +17,31 @@ import {
   updatePreferences,
   type NotificationPreferences,
 } from '@/lib/api/notifications'
+import { useToast } from '@/components/ui/toast'
 
-function Section({ title, description, children }: {
+function Section({ title, description, children, variant = 'default' }: {
   title: string
   description?: string
   children: React.ReactNode
+  variant?: 'default' | 'danger'
 }) {
   return (
-    <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-      <h2 className="text-base font-semibold text-gray-900">{title}</h2>
+    <section
+      className={
+        variant === 'danger'
+          ? 'rounded-lg border border-red-200 bg-red-50/60 p-6 shadow-sm'
+          : 'rounded-lg border border-gray-200 bg-white p-6 shadow-sm'
+      }
+    >
+      <h2
+        className={
+          variant === 'danger'
+            ? 'text-base font-semibold text-red-700'
+            : 'text-base font-semibold text-gray-900'
+        }
+      >
+        {title}
+      </h2>
       {description && <p className="mt-1 text-sm text-gray-500">{description}</p>}
       <div className="mt-4">{children}</div>
     </section>
@@ -36,6 +52,7 @@ export default function SettingsPage() {
   const { data: session } = useSession()
   const creatorId = session?.creatorId
   const queryClient = useQueryClient()
+  const { toast } = useToast()
 
   const { data: profile, isLoading, isError, refetch } = useQuery({
     queryKey: usersKeys.profile(creatorId ?? ''),
@@ -46,7 +63,6 @@ export default function SettingsPage() {
   // ── Profile (name + avatar) ───────────────────────────────────────────────
   const [name, setName] = useState('')
   const [avatarUrl, setAvatarUrl] = useState('')
-  const [profileSaved, setProfileSaved] = useState(false)
 
   useEffect(() => {
     if (profile) {
@@ -59,7 +75,7 @@ export default function SettingsPage() {
     mutationFn: () => updateProfile(creatorId!, { name, avatar_url: avatarUrl || null }),
     onSuccess: (updated) => {
       queryClient.setQueryData(usersKeys.profile(creatorId!), updated)
-      setProfileSaved(true)
+      toast({ title: 'Profile saved', variant: 'success' })
     },
   })
 
@@ -73,7 +89,6 @@ export default function SettingsPage() {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [passwordError, setPasswordError] = useState<string | null>(null)
-  const [passwordSaved, setPasswordSaved] = useState(false)
 
   const changePasswordMutation = useMutation({
     mutationFn: () =>
@@ -85,14 +100,13 @@ export default function SettingsPage() {
       setCurrentPassword('')
       setNewPassword('')
       setConfirmPassword('')
-      setPasswordSaved(true)
+      toast({ title: 'Password changed', variant: 'success' })
     },
   })
 
   // ── Email change ──────────────────────────────────────────────────────────
   const [newEmail, setNewEmail] = useState('')
   const [emailPassword, setEmailPassword] = useState('')
-  const [emailMessage, setEmailMessage] = useState<string | null>(null)
 
   const changeEmailMutation = useMutation({
     mutationFn: () =>
@@ -101,7 +115,11 @@ export default function SettingsPage() {
       queryClient.setQueryData(usersKeys.profile(creatorId!), updated)
       setNewEmail('')
       setEmailPassword('')
-      setEmailMessage('Email updated. Check your new inbox to verify it.')
+      toast({
+        title: 'Email updated',
+        description: 'Check your new inbox to verify it.',
+        variant: 'success',
+      })
     },
   })
 
@@ -128,6 +146,7 @@ export default function SettingsPage() {
         ...prefState!,
         creator_id: creatorId,
       }),
+    onSuccess: () => toast({ title: 'Preferences saved', variant: 'success' }),
   })
 
   // ── Delete account ───────────────────────────────────────────────────────
@@ -140,7 +159,6 @@ export default function SettingsPage() {
 
   function handlePasswordSubmit(e: React.FormEvent) {
     e.preventDefault()
-    setPasswordSaved(false)
     setPasswordError(null)
     if (newPassword.length < 6) {
       setPasswordError('New password must be at least 6 characters.')
@@ -183,7 +201,6 @@ export default function SettingsPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            setProfileSaved(false)
             updateProfileMutation.mutate()
           }}
           className="flex flex-col gap-4"
@@ -268,7 +285,6 @@ export default function SettingsPage() {
             >
               {updateProfileMutation.isPending ? 'Saving…' : 'Save profile'}
             </button>
-            {profileSaved && <span className="text-sm text-green-600">Saved.</span>}
             {updateProfileMutation.isError && (
               <span className="text-sm text-red-600">Failed to save profile.</span>
             )}
@@ -327,10 +343,6 @@ export default function SettingsPage() {
               Could not change password. Check your current password and try again.
             </p>
           )}
-          {passwordSaved && (
-            <p className="text-sm text-green-600">Password changed successfully.</p>
-          )}
-
           <div>
             <button
               type="submit"
@@ -350,7 +362,6 @@ export default function SettingsPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            setEmailMessage(null)
             changeEmailMutation.mutate()
           }}
           className="flex flex-col gap-4"
@@ -388,8 +399,6 @@ export default function SettingsPage() {
               Could not change email. Check your password and that the address is not already in use.
             </p>
           )}
-          {emailMessage && <p className="text-sm text-green-600">{emailMessage}</p>}
-
           <div>
             <button
               type="submit"
@@ -457,7 +466,6 @@ export default function SettingsPage() {
               >
                 {savePrefsMutation.isPending ? 'Saving…' : 'Save preferences'}
               </button>
-              {savePrefsMutation.isSuccess && <span className="text-sm text-green-600">Saved.</span>}
               {savePrefsMutation.isError && (
                 <span className="text-sm text-red-600">Failed to save preferences.</span>
               )}
@@ -467,6 +475,7 @@ export default function SettingsPage() {
       </Section>
 
       <Section
+        variant="danger"
         title="Danger zone"
         description="Permanently delete your account, channels, assets and posts. This cannot be undone."
       >
