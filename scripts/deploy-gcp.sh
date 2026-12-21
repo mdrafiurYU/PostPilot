@@ -242,9 +242,11 @@ deploy_service() {
   # another Cloud Run service in the project.
   local INGRESS=internal
   local EGRESS="${VPC_EGRESS}"
+  local AUTH_ARGS=(--no-allow-unauthenticated)
   case "${SERVICE_NAME}" in
     web|api-gateway)
       INGRESS=all
+      AUTH_ARGS=(--allow-unauthenticated)
       # These two call other Cloud Run services. All-traffic egress routes the
       # run.app request through the VPC so the target sees it as internal
       # (the subnet must have Private Google Access enabled).
@@ -264,7 +266,7 @@ deploy_service() {
     --image "${IMAGE}" \
     --service-account "${CLOUD_RUN_SA}" \
     --ingress="${INGRESS}" \
-    --allow-unauthenticated \
+    "${AUTH_ARGS[@]}" \
     ${VPC_DEPLOY_ARGS[@]+"${VPC_DEPLOY_ARGS[@]}"} \
     ${CLOUDSQL_ARGS[@]+"${CLOUDSQL_ARGS[@]}"} \
     --set-env-vars "${ENV_STRING}"

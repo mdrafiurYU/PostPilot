@@ -1,6 +1,7 @@
 import NextAuth, { type NextAuthOptions } from 'next-auth'
 import CredentialsProvider from 'next-auth/providers/credentials'
 import jwt from 'jsonwebtoken'
+import { getIdToken } from '@/lib/idToken'
 
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL ?? 'http://localhost:3004'
 
@@ -33,10 +34,16 @@ const authOptions: NextAuthOptions = {
           return null
         }
 
-        // Call auth-service to validate credentials
+        // Call auth-service to validate credentials. The service requires IAM
+        // auth, so attach a Cloud Run ID token. X-Serverless-Authorization is
+        // consumed by the platform and never reaches the container.
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+        const idToken = await getIdToken(AUTH_SERVICE_URL)
+        if (idToken) headers['X-Serverless-Authorization'] = `Bearer ${idToken}`
+
         const res = await fetch(`${AUTH_SERVICE_URL}/auth/login`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ email: credentials.email, password: credentials.password }),
         })
 

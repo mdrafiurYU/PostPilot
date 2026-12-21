@@ -5,12 +5,19 @@ const logger = createLogger('api-gateway')
 // Routes client requests to microservices; handles JWT validation and rate limiting.
 
 import http from 'http'
-import express, { Express, type Request, type Response, type NextFunction } from 'express'
+import express, {
+  Express,
+  type Request,
+  type Response,
+  type NextFunction,
+  type RequestHandler,
+} from 'express'
 import cors from 'cors'
 import rateLimit from 'express-rate-limit'
 import { createProxyMiddleware } from 'http-proxy-middleware'
 import jwt from 'jsonwebtoken'
 import type { IncomingMessage } from 'http'
+import { getIdToken, primeIdTokens } from './idToken.js'
 
 const app: Express = express()
 
@@ -45,6 +52,9 @@ const SERVICES = {
   targeting: process.env.TARGETING_SERVICE_URL ?? 'http://localhost:3006',
   notification: process.env.NOTIFICATION_SERVICE_URL ?? 'http://localhost:3008',
 }
+
+// Private services require an ID token; warm the cache at startup.
+primeIdTokens(Object.values(SERVICES))
 
 // ─── Secrets ──────────────────────────────────────────────────────────────
 // Fail fast in production instead of silently using a development default.
@@ -116,8 +126,8 @@ const creatorRateLimit = rateLimit({
 // ─── Proxy factory ─────────────────────────────────────────────────────────
 // Express strips the mount path before the middleware runs, so it is
 // restored here to keep downstream routes like /assets/:id intact.
-function proxy(target: string, mountPath?: string) {
-  return createProxyMiddleware({
+function proxy(target: string, mountPath?: string): RequestHandler {
+  const handler = createProxyMiddleware({
     target,
     changeOrigin: true,
     ...(mountPath ? { pathRewrite: (path: string) => mountPath + path } : {}),
@@ -127,6 +137,17 @@ function proxy(target: string, mountPath?: string) {
       },
     },
   })
+
+  return (req, res, next) => {
+    getIdToken(target)
+      .then((token) => {
+        // Cloud Run strips this header before forwarding to the container, so
+        // the application's own Authorization header is preserved.
+        if (token) req.headers['x-serverless-authorization'] = `Bearer ${token}`
+        handler(req, res, next)
+      })
+      .catch(next)
+  }
 }
 
 // ─── WebSocket proxy factory ───────────────────────────────────────────────
@@ -202,7 +223,7 @@ const server = http.createServer(app)
 const batchWsProxy = wsProxy(SERVICES.publishing)
 const notificationWsProxy = wsProxy(SERVICES.notification)
 
-server.on('upgrade', (req, socket, head) => {
+server.on('upgrade', async (req, socket, head) => {
   if (!validateWsToken(req)) {
     socket.write('HTTP/1.1 401 Unauthorized')
     socket.destroy()
@@ -211,14 +232,31 @@ server.on('upgrade', (req, socket, head) => {
 
   const pathname = new URL(req.url ?? '', `http://${req.headers.host}`).pathname
 
-  if (/^\/ws\/batches\/[^/]+$/.test(pathname)) {
-    // @ts-expect-error — http-proxy-middleware upgrade handler
-    batchWsProxy.upgrade(req, socket, head)
-  } else if (pathname === '/ws/notifications') {
-    // @ts-expect-error — http-proxy-middleware upgrade handler
-    notificationWsProxy.upgrade(req, socket, head)
-  } else {
+  const target = /^\/ws\/batches\/[^/]+$/.test(pathname)
+    ? SERVICES.publishing
+    : pathname === '/ws/notifications'
+      ? SERVICES.notification
+      : null
+
+  if (!target) {
     socket.write('HTTP/1.1 404 Not Found')
+    socket.destroy()
+    return
+  }
+
+  try {
+    const token = await getIdToken(target)
+    if (token) req.headers['x-serverless-authorization'] = `Bearer ${token}`
+
+    if (target === SERVICES.publishing) {
+      // @ts-expect-error — http-proxy-middleware upgrade handler
+      batchWsProxy.upgrade(req, socket, head)
+    } else {
+      // @ts-expect-error — http-proxy-middleware upgrade handler
+      notificationWsProxy.upgrade(req, socket, head)
+    }
+  } catch {
+    socket.write('HTTP/1.1 502 Bad Gateway')
     socket.destroy()
   }
 })
