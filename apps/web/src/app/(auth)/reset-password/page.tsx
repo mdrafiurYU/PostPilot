@@ -35,7 +35,7 @@ export default function ResetPasswordPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50">
+    <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
       <div className="w-full max-w-md rounded-lg bg-white p-8 shadow">
         <h1 className="mb-2 text-2xl font-semibold text-gray-900">Choose a new password</h1>
 
@@ -46,7 +46,7 @@ export default function ResetPasswordPage() {
             </p>
             <Link
               href="/forgot-password"
-              className="block text-center text-sm text-blue-600 hover:underline"
+              className="block text-center text-sm text-indigo-600 hover:underline"
             >
               Request a new reset link
             </Link>
@@ -56,7 +56,7 @@ export default function ResetPasswordPage() {
             <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">
               {mutation.data.message}
             </p>
-            <Link href="/login" className="block text-center text-sm text-blue-600 hover:underline">
+            <Link href="/login" className="block text-center text-sm text-indigo-600 hover:underline">
               Sign in
             </Link>
           </div>
@@ -73,7 +73,7 @@ export default function ResetPasswordPage() {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
               />
             </div>
             <div>
@@ -87,7 +87,7 @@ export default function ResetPasswordPage() {
                 required
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}
-                className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
               />
             </div>
 
@@ -101,7 +101,7 @@ export default function ResetPasswordPage() {
             <button
               type="submit"
               disabled={mutation.isPending}
-              className="w-full rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              className="w-full rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
             >
               {mutation.isPending ? 'Updating…' : 'Update password'}
             </button>

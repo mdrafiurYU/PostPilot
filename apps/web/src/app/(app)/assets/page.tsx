@@ -127,7 +127,7 @@ export default function AssetsPage() {
             'failed',
           ].map((s) => (
             <option key={s} value={s}>
-              {s}
+              {getAssetStatusDisplay(s).label}
             </option>
           ))}
         </select>

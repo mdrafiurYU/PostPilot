@@ -79,6 +79,21 @@ export function getReconnectDelay(attempt: number): number {
   return Math.min(Math.pow(2, attempt - 1) * 1000, 30_000)
 }
 
+const ASSET_STATUS_LABELS: Record<string, string> = {
+  uploading: 'Uploading',
+  uploaded: 'Uploaded',
+  compressing: 'Compressing',
+  compressed: 'Compressed',
+  adapting: 'Adapting',
+  adapted: 'Adapted',
+  repurposing: 'Repurposing',
+  ready: 'Ready',
+  failed: 'Failed',
+}
+
 export function getAssetStatusDisplay(status: string): { label: string; isReady: boolean } {
-  return { label: status, isReady: status === 'ready' }
+  return {
+    label: ASSET_STATUS_LABELS[status] ?? status.replace(/_/g, ' '),
+    isReady: status === 'ready',
+  }
 }
