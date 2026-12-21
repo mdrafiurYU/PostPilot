@@ -62,6 +62,7 @@ OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
 #######################################
 
 VPC_ARGS=()
+VPC_EGRESS=private-ranges-only
 CLOUDSQL_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -79,7 +80,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --vpc-egress)
-      VPC_ARGS+=(--vpc-egress "$2")
+      VPC_EGRESS="$2"
       shift 2
       ;;
     --add-cloudsql-instances)
@@ -236,15 +237,36 @@ deploy_service() {
   local ENV_STRING
   ENV_STRING=$(IFS=, ; echo "${ENV_ARGS[*]}")
 
+  # Only the user-facing web app and the API gateway are reachable from the
+  # internet. Everything else is internal: callers must come from the VPC or
+  # another Cloud Run service in the project.
+  local INGRESS=internal
+  local EGRESS="${VPC_EGRESS}"
+  case "${SERVICE_NAME}" in
+    web|api-gateway)
+      INGRESS=all
+      # These two call other Cloud Run services. All-traffic egress routes the
+      # run.app request through the VPC so the target sees it as internal
+      # (the subnet must have Private Google Access enabled).
+      EGRESS=all-traffic
+      ;;
+  esac
+
+  local VPC_DEPLOY_ARGS=()
+  if [[ ${#VPC_ARGS[@]} -gt 0 ]]; then
+    VPC_DEPLOY_ARGS=("${VPC_ARGS[@]}" --vpc-egress "${EGRESS}")
+  fi
+
   gcloud run deploy "${SERVICE_NAME}" \
     --project "${GCP_PROJECT_ID}" \
     --region "${GCP_REGION}" \
     --platform managed \
     --image "${IMAGE}" \
     --service-account "${CLOUD_RUN_SA}" \
+    --ingress="${INGRESS}" \
     --allow-unauthenticated \
-    "${VPC_ARGS[@]}" \
-    "${CLOUDSQL_ARGS[@]}" \
+    ${VPC_DEPLOY_ARGS[@]+"${VPC_DEPLOY_ARGS[@]}"} \
+    ${CLOUDSQL_ARGS[@]+"${CLOUDSQL_ARGS[@]}"} \
     --set-env-vars "${ENV_STRING}"
 
   echo ""
