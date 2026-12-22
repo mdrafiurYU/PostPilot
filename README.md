@@ -96,6 +96,9 @@ Key variables:
 |---|---|---|
 | `OPENROUTER_API_KEY` | repurposing-engine, analytics-engine | AI captions, insights, transcription |
 | `OPENROUTER_MODEL` | repurposing-engine, analytics-engine | Chat model (default: `nvidia/nemotron-3.5-super-vl:free`) |
+| `OPENROUTER_FALLBACK_MODELS` | repurposing-engine, analytics-engine | Comma-separated fallback model IDs |
+| `OPENROUTER_TIMEOUT_MS` | repurposing-engine, analytics-engine | Request timeout (default: `30000`) |
+| `OPENROUTER_MAX_RETRIES` | repurposing-engine, analytics-engine | Retries per model (default: `2`) |
 | `OPENROUTER_STT_MODEL` | repurposing-engine | Speech-to-text model (default: `openai/whisper-1`) |
 | `DATABASE_URL` | all services | PostgreSQL connection string |
 | `REDIS_URL` | all services | Redis for message queue (BullMQ) and idempotency |

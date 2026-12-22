@@ -28,6 +28,7 @@ COPY packages/events/package.json      ./packages/events/
 COPY packages/logger/package.json      ./packages/logger/
 COPY packages/queue/package.json       ./packages/queue/
 COPY packages/db/package.json          ./packages/db/
+COPY packages/ai/package.json          ./packages/ai/
 COPY packages/contracts/package.json   ./packages/contracts/
 COPY services/${SERVICE_NAME}/package.json ./services/${SERVICE_NAME}/
 
@@ -44,6 +45,7 @@ RUN pnpm --filter @postpilot/logger    run build
 RUN pnpm --filter @postpilot/queue      run build
 RUN pnpm --filter @postpilot/db         run build
 RUN pnpm --filter @postpilot/contracts  run build
+RUN pnpm --filter @postpilot/ai         run build
 RUN pnpm --filter @postpilot/${SERVICE_NAME} run build
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
@@ -61,6 +63,7 @@ COPY packages/events/package.json      ./packages/events/
 COPY packages/logger/package.json      ./packages/logger/
 COPY packages/queue/package.json       ./packages/queue/
 COPY packages/db/package.json          ./packages/db/
+COPY packages/ai/package.json          ./packages/ai/
 COPY packages/contracts/package.json   ./packages/contracts/
 COPY services/${SERVICE_NAME}/package.json ./services/${SERVICE_NAME}/
 
@@ -74,6 +77,7 @@ COPY --from=builder /app/packages/logger/dist  ./packages/logger/dist/
 COPY --from=builder /app/packages/queue/dist     ./packages/queue/dist/
 COPY --from=builder /app/packages/db/dist        ./packages/db/dist/
 COPY --from=builder /app/packages/contracts/dist ./packages/contracts/dist/
+COPY --from=builder /app/packages/ai/dist        ./packages/ai/dist/
 COPY --from=builder /app/services/${SERVICE_NAME}/dist ./services/${SERVICE_NAME}/dist
 
 RUN mkdir -p /app/node_modules/@postpilot && \
@@ -82,7 +86,8 @@ RUN mkdir -p /app/node_modules/@postpilot && \
     ln -s /app/packages/logger /app/node_modules/@postpilot/logger && \
     ln -s /app/packages/queue /app/node_modules/@postpilot/queue && \
     ln -s /app/packages/db /app/node_modules/@postpilot/db && \
-    ln -s /app/packages/contracts /app/node_modules/@postpilot/contracts
+    ln -s /app/packages/contracts /app/node_modules/@postpilot/contracts && \
+    ln -s /app/packages/ai /app/node_modules/@postpilot/ai
 
  ENV NODE_ENV=production
  ENV PORT=${SERVICE_PORT}

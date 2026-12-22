@@ -1,4 +1,5 @@
 import { createLogger } from '@postpilot/logger'
+import { chatCompletion } from '@postpilot/ai'
 const logger = createLogger('repurposing-engine')
 
 // Caption generation module for the Repurposing Engine
@@ -59,14 +60,6 @@ ${hashtagString}`
 
 // ─── LLM caption generation ───────────────────────────────────────────────
 
-interface OpenRouterChatResponse {
-  choices: Array<{
-    message: {
-      content: string
-    }
-  }>
-}
-
 /**
  * Calls the OpenRouter chat completions API to generate a platform-appropriate caption for a clip.
  * Returns a stub caption when OPENROUTER_API_KEY is not set.
@@ -104,30 +97,18 @@ ${hashtagHint}
 
 Write only the caption text. No explanations, no quotes around the output.`
 
-  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: process.env.OPENROUTER_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free',
-      messages: [{ role: 'user', content: prompt }],
-      max_tokens: Math.min(Math.ceil(charLimit / 3), 2048),
-      temperature: 0.7,
-    }),
+  const result = await chatCompletion([{ role: 'user', content: prompt }], {
+    apiKey,
+    maxTokens: Math.min(Math.ceil(charLimit / 3), 2048),
+    temperature: 0.7,
+    onUsage: (usage, model) =>
+      logger.info({ usage, model }, '[captionGeneration] OpenRouter usage'),
+    onRetry: ({ model, attempt, status }) =>
+      logger.warn({ model, attempt, status }, '[captionGeneration] retrying OpenRouter request'),
   })
 
-  if (!response.ok) {
-    const errorText = await response.text()
-    throw new Error(`OpenRouter API error ${response.status}: ${errorText}`)
-  }
-
-  const data = (await response.json()) as OpenRouterChatResponse
-  const rawCaption = data.choices[0]?.message?.content?.trim() ?? ''
-
   // Enforce character limit as a safety net even if the model respected it
-  return enforceCharLimit(rawCaption, platform)
+  return enforceCharLimit(result.content, platform)
 }
 
 // ─── Per-clip caption generation ──────────────────────────────────────────

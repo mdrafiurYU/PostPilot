@@ -1,9 +1,8 @@
 // API Gateway — unit tests for JWT auth, rate limiting, and WebSocket gateway
 
-import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, vi, afterAll } from 'vitest'
 import request from 'supertest'
 import jwt from 'jsonwebtoken'
-import http from 'http'
 import net from 'net'
 
 // Capture requests that reach the proxy so header forwarding can be asserted.
@@ -150,6 +149,15 @@ describe('API Gateway — CORS', () => {
       .set('Origin', 'http://localhost:3001')
 
     expect(res.headers['access-control-allow-origin']).toBe('http://localhost:3001')
+  })
+})
+
+describe('API Gateway — security headers', () => {
+  it('sets hardening headers on responses', async () => {
+    const res = await request(app).get('/health')
+    expect(res.headers['x-content-type-options']).toBe('nosniff')
+    expect(res.headers['x-frame-options']).toBe('DENY')
+    expect(res.headers['referrer-policy']).toBe('strict-origin-when-cross-origin')
   })
 })
 

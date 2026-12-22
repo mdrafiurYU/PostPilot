@@ -1,4 +1,5 @@
 import { createLogger } from '@postpilot/logger'
+import { chatCompletion } from '@postpilot/ai'
 const logger = createLogger('analytics-engine')
 
 // "Do more like this" recommendation — identifies top-25% performing posts
@@ -10,14 +11,6 @@ import { getPublishedPostsByChannel, getMetricsByPostIds } from './db.js'
 
 // ─── LLM stub ─────────────────────────────────────────────────────────────────
 // Production: calls the OpenRouter chat completions API for recommendation generation.
-
-interface OpenRouterChatResponse {
-  choices: Array<{
-    message: {
-      content: string
-    }
-  }>
-}
 
 async function callLLMForRecommendation(
   topPosts: Post[],
@@ -40,27 +33,17 @@ Total post count: ${allPosts.length}
 
 List only the attributes as a concise plain-English sentence. No bullet points, no markdown.`
 
-  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: process.env.OPENROUTER_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free',
-      messages: [{ role: 'user', content: prompt }],
-      temperature: 0.3,
-      max_tokens: 256,
-    }),
+  const result = await chatCompletion([{ role: 'user', content: prompt }], {
+    apiKey,
+    temperature: 0.3,
+    maxTokens: 256,
+    onUsage: (usage, model) =>
+      logger.info({ usage, model }, '[analytics-engine] OpenRouter usage'),
+    onRetry: ({ model, attempt, status }) =>
+      logger.warn({ model, attempt, status }, '[analytics-engine] retrying OpenRouter request'),
   })
 
-  if (!response.ok) {
-    const errorText = await response.text()
-    throw new Error(`OpenRouter API error ${response.status}: ${errorText}`)
-  }
-
-  const data = (await response.json()) as OpenRouterChatResponse
-  return data.choices[0]?.message?.content?.trim() ?? ''
+  return result.content
 }
 
 // ─── Identify top-25% posts ───────────────────────────────────────────────────

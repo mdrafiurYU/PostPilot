@@ -21,6 +21,31 @@ import { getIdToken, primeIdTokens } from './idToken.js'
 
 const app: Express = express()
 
+// Cloud Run sits behind Google's front end, so trust one proxy hop for req.ip.
+app.set('trust proxy', 1)
+
+// ─── Security headers ──────────────────────────────────────────────────────
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'DENY')
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+  next()
+})
+
+// ─── Global rate limit (per IP) ─────────────────────────────────────────────
+const ipRateLimit = rateLimit({
+  windowMs: 60 * 1000, // 1 minute window
+  max: 300, // 300 requests per IP per minute
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
+  handler: (_req: Request, res: Response) => {
+    res.status(429).json({ error: 'Rate limit exceeded. Please slow down.' })
+  },
+})
+app.use(ipRateLimit)
+
 // ─── CORS ─────────────────────────────────────────────────────────────────
 // The web app calls this API from a different origin. In production set
 // CORS_ORIGIN to the web URL (comma-separated list allowed).
@@ -123,6 +148,18 @@ const creatorRateLimit = rateLimit({
   },
 })
 
+// Stricter limit for unauthenticated auth endpoints (login, signup, reset…).
+const authRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
+  handler: (_req: Request, res: Response) => {
+    res.status(429).json({ error: 'Too many authentication attempts. Please try again later.' })
+  },
+})
+
 // ─── Proxy factory ─────────────────────────────────────────────────────────
 // Express strips the mount path before the middleware runs, so it is
 // restored here to keep downstream routes like /assets/:id intact.
@@ -182,7 +219,7 @@ const PUBLIC_AUTH_PATTERN =
 
 app.use('/auth', (req: Request, res: Response, next: NextFunction) => {
   if (PUBLIC_AUTH_PATTERN.test(req.path)) {
-    authProxy(req, res, next)
+    authRateLimit(req, res, () => authProxy(req, res, next))
     return
   }
   next()

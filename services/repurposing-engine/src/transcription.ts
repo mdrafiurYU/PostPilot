@@ -28,6 +28,78 @@ interface WhisperVerboseResponse {
     end: number
     text: string
   }>
+  usage?: {
+    seconds?: number
+    cost?: number
+  }
+}
+
+const MAX_MULTIPART_BYTES = 25 * 1024 * 1024
+const MAX_INLINE_BYTES = 100 * 1024 * 1024
+const STT_TIMEOUT_MS = 60_000
+
+function stubTranscription(): TranscriptionResult {
+  return {
+    text: 'This is a stub transcription for testing purposes.',
+    segments: [
+      { start: 0, end: 2.5, text: 'This is a stub' },
+      { start: 2.5, end: 5.0, text: 'transcription for testing purposes.' },
+    ],
+    language: 'en',
+  }
+}
+
+async function requestTranscription(apiKey: string, audioBuffer: Buffer): Promise<Response> {
+  const model = process.env.OPENROUTER_STT_MODEL ?? 'openai/whisper-1'
+  const baseUrl = (process.env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1').replace(
+    /\/$/,
+    '',
+  )
+  const url = `${baseUrl}/audio/transcriptions`
+  const signal = AbortSignal.timeout(STT_TIMEOUT_MS)
+
+  if (audioBuffer.length > MAX_INLINE_BYTES) {
+    throw new Error(
+      `Audio is too large to transcribe (${Math.round(
+        audioBuffer.length / 1024 / 1024,
+      )} MB). Split the source into shorter clips first.`,
+    )
+  }
+
+  if (audioBuffer.length <= MAX_MULTIPART_BYTES) {
+    const formData = new FormData()
+    formData.append(
+      'file',
+      new Blob([new Uint8Array(audioBuffer)], { type: 'audio/mp4' }),
+      'audio.mp4',
+    )
+    formData.append('model', model)
+    formData.append('response_format', 'verbose_json')
+    formData.append('language', 'en')
+
+    return fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: formData,
+      signal,
+    })
+  }
+
+  // Past the multipart cap OpenRouter accepts base64 JSON for OpenAI models.
+  return fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model,
+      input_audio: { data: audioBuffer.toString('base64'), format: 'm4a' },
+      response_format: 'verbose_json',
+      language: 'en',
+    }),
+    signal,
+  })
 }
 
 /**
@@ -42,32 +114,22 @@ export async function transcribeAudio(
 
   if (!apiKey) {
     logger.info(`[transcription] OPENROUTER_API_KEY not set — returning stub transcription for asset ${assetId}`)
-    return {
-      text: 'This is a stub transcription for testing purposes.',
-      segments: [
-        { start: 0, end: 2.5, text: 'This is a stub' },
-        { start: 2.5, end: 5.0, text: 'transcription for testing purposes.' },
-      ],
-      language: 'en',
-    }
+    return stubTranscription()
   }
 
   logger.info(`[transcription] transcribing asset ${assetId} via OpenRouter speech-to-text API`)
 
   const audioBuffer = await downloadBufferFromS3(assetS3Key)
-  const formData = new FormData()
-  formData.append('file', new Blob([new Uint8Array(audioBuffer)], { type: 'audio/mp4' }), 'audio.mp4')
-  formData.append('model', process.env.OPENROUTER_STT_MODEL ?? 'openai/whisper-1')
-  formData.append('response_format', 'verbose_json')
-  formData.append('language', 'en')
+  const response = await requestTranscription(apiKey, audioBuffer)
 
-  const response = await fetch('https://openrouter.ai/api/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: formData,
-  })
+  // A free key without credits should not fail the whole asset pipeline.
+  if (response.status === 402 || response.status === 429) {
+    logger.warn(
+      { status: response.status },
+      '[transcription] OpenRouter unavailable (credits or rate limit) — returning stub transcription',
+    )
+    return stubTranscription()
+  }
 
   if (!response.ok) {
     const errorText = await response.text()
@@ -75,6 +137,13 @@ export async function transcribeAudio(
   }
 
   const data = (await response.json()) as WhisperVerboseResponse
+
+  if (data.usage?.cost != null) {
+    logger.info(
+      { cost: data.usage.cost, seconds: data.usage.seconds },
+      '[transcription] OpenRouter usage',
+    )
+  }
 
   return {
     text: data.text,

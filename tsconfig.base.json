@@ -18,9 +18,9 @@
   "exclude": [
     "node_modules",
     "dist",
-    "src/**/*.test.ts",
-    "src/**/*.test.mts",
-    "src/**/*.test.tsx",
-    "src/**/*.bench.ts"
+    "**/*.test.ts",
+    "**/*.test.mts",
+    "**/*.test.tsx",
+    "**/*.bench.ts"
   ]
 }

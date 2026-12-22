@@ -1,4 +1,5 @@
 import { createLogger } from '@postpilot/logger'
+import { chatCompletion, parseJsonObject } from '@postpilot/ai'
 const logger = createLogger('analytics-engine')
 
 // Insight generation — calls LLM to produce exactly 3 InsightFactor entries
@@ -10,14 +11,6 @@ import { getPostById, getChannelById, insertInsight, getInsightByPostId } from '
 
 // ─── LLM stub ─────────────────────────────────────────────────────────────────
 // Production: calls the OpenRouter chat completions API for structured insight generation.
-
-interface OpenRouterChatResponse {
-  choices: Array<{
-    message: {
-      content: string
-    }
-  }>
-}
 
 interface LLMInsightResponse {
   factors: Array<{
@@ -62,39 +55,36 @@ async function callLLM(prompt: string): Promise<LLMInsightResponse> {
 
   logger.info('[analytics-engine] calling OpenRouter for insight generation')
 
-  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: process.env.OPENROUTER_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free',
-      messages: [
-        {
-          role: 'system',
-          content: 'You are a social media performance analyst. Always respond with valid JSON only — no markdown, no explanation.',
-        },
-        { role: 'user', content: prompt },
-      ],
+  const result = await chatCompletion(
+    [
+      {
+        role: 'system',
+        content:
+          'You are a social media performance analyst. Always respond with valid JSON only — no markdown, no explanation.',
+      },
+      { role: 'user', content: prompt },
+    ],
+    {
+      apiKey,
       temperature: 0.3,
-      max_tokens: 1024,
-    }),
+      maxTokens: 1024,
+      onUsage: (usage, model) =>
+        logger.info({ usage, model }, '[analytics-engine] OpenRouter usage'),
+      onRetry: ({ model, attempt, status }) =>
+        logger.warn({ model, attempt, status }, '[analytics-engine] retrying OpenRouter request'),
+    },
+  )
+
+  return parseJsonObject<LLMInsightResponse>(result.content, (value) => {
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      !Array.isArray((value as { factors?: unknown }).factors)
+    ) {
+      throw new Error('[analytics-engine] OpenRouter insight response is missing factors')
+    }
+    return value as LLMInsightResponse
   })
-
-  if (!response.ok) {
-    const errorText = await response.text()
-    throw new Error(`OpenRouter API error ${response.status}: ${errorText}`)
-  }
-
-  const data = (await response.json()) as OpenRouterChatResponse
-  const raw = data.choices[0]?.message?.content?.trim() ?? '{}'
-
-  try {
-    return JSON.parse(raw) as LLMInsightResponse
-  } catch {
-    throw new Error(`[analytics-engine] failed to parse OpenRouter insight response: ${raw}`)
-  }
 }
 
 // ─── Build LLM prompt ─────────────────────────────────────────────────────────
