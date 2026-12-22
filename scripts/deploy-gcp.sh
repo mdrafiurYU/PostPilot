@@ -50,6 +50,29 @@ CLOUD_RUN_SA="${CLOUD_RUN_SA:-postpilot-cloud-run@${GCP_PROJECT_ID}.iam.gservice
 PROJECT_NUMBER="${PROJECT_NUMBER:-$(gcloud projects describe "${GCP_PROJECT_ID}" --format='value(projectNumber)' 2>/dev/null || true)}"
 API_GATEWAY_URL="${API_GATEWAY_URL:-}"
 
+# Secrets live in Secret Manager; the deploy only references their names.
+DATABASE_URL_SECRET="${DATABASE_URL_SECRET:-postpilot-database-url}"
+JWT_SECRET_SECRET="${JWT_SECRET_SECRET:-postpilot-jwt-secret}"
+OPENROUTER_API_KEY_SECRET="${OPENROUTER_API_KEY_SECRET:-postpilot-openrouter-api-key}"
+
+upsert_secret() {
+  local name="$1"
+  local value="$2"
+  [[ -z "$value" ]] && return 0
+
+  if gcloud secrets describe "$name" --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
+    local current
+    current=$(gcloud secrets versions access latest --secret "$name" --project "$GCP_PROJECT_ID" 2>/dev/null || true)
+    if [[ "$current" != "$value" ]]; then
+      printf '%s' "$value" | gcloud secrets versions add "$name" --data-file=- --project "$GCP_PROJECT_ID" >/dev/null
+    fi
+  else
+    printf '%s' "$value" | gcloud secrets create "$name" \
+      --data-file=- --replication-policy=automatic --labels=app=postpilot \
+      --project "$GCP_PROJECT_ID" >/dev/null
+  fi
+}
+
 #######################################
 # Validate secrets
 #######################################
@@ -60,6 +83,16 @@ JWT_SECRET="${JWT_SECRET:?JWT_SECRET is required}"
 
 GCS_BUCKET="${GCS_BUCKET:?GCS_BUCKET is required}"
 OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
+
+#######################################
+# Sync secrets to Secret Manager
+#######################################
+
+if [[ "${SYNC_SECRETS:-true}" == "true" ]]; then
+  upsert_secret "${DATABASE_URL_SECRET}" "${DATABASE_URL}"
+  upsert_secret "${JWT_SECRET_SECRET}" "${JWT_SECRET}"
+  upsert_secret "${OPENROUTER_API_KEY_SECRET}" "${OPENROUTER_API_KEY}"
+fi
 
 #######################################
 # Parse arguments
@@ -151,13 +184,28 @@ deploy_service() {
   local IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${ARTIFACT_REPO}/${SERVICE_NAME}:${IMAGE_TAG}"
 
   local ENV_ARGS=(
-    "DATABASE_URL=${DATABASE_URL}"
     "REDIS_URL=${REDIS_URL}"
   )
 
   if [[ -n "${PGSSLMODE:-}" ]]; then
     ENV_ARGS+=("PGSSLMODE=${PGSSLMODE}")
   fi
+
+  # Sensitive values are mounted from Secret Manager instead of env vars.
+  local SECRET_ARGS=("DATABASE_URL=${DATABASE_URL_SECRET}:latest")
+  case "${SERVICE_NAME}" in
+    api-gateway|web) SECRET_ARGS+=("JWT_SECRET=${JWT_SECRET_SECRET}:latest") ;;
+  esac
+  case "${SERVICE_NAME}" in
+    web) SECRET_ARGS+=("NEXTAUTH_SECRET=${JWT_SECRET_SECRET}:latest") ;;
+  esac
+  case "${SERVICE_NAME}" in
+    analytics-engine|repurposing-engine)
+      SECRET_ARGS+=("OPENROUTER_API_KEY=${OPENROUTER_API_KEY_SECRET}:latest")
+      ;;
+  esac
+  local SECRETS_STRING
+  SECRETS_STRING=$(IFS=, ; echo "${SECRET_ARGS[*]}")
 
   ####################################
   # Service specific configuration
@@ -180,7 +228,6 @@ deploy_service() {
       CORS_ORIGINS="${CORS_ORIGIN:-${WEB_URL}}"
 
       ENV_ARGS+=(
-        "JWT_SECRET=${JWT_SECRET}"
         "CORS_ORIGIN=${CORS_ORIGINS}"
         "ASSET_SERVICE_URL=${ASSET_URL}"
         "AUTH_SERVICE_URL=${AUTH_URL}"
@@ -198,16 +245,12 @@ deploy_service() {
 
       if [[ "${SERVICE_NAME}" == "repurposing-engine" ]]; then
         ENV_ARGS+=(
-          "OPENROUTER_API_KEY=${OPENROUTER_API_KEY}"
           "GCS_PUBLIC_URL=https://storage.googleapis.com/${GCS_BUCKET}"
         )
       fi
       ;;
 
     analytics-engine)
-      ENV_ARGS+=(
-        "OPENROUTER_API_KEY=${OPENROUTER_API_KEY}"
-      )
       if [[ -n "${API_GATEWAY_URL}" ]]; then
         ENV_ARGS+=("API_GATEWAY_URL=${API_GATEWAY_URL}")
       elif [[ -n "${PROJECT_NUMBER}" ]]; then
@@ -236,8 +279,6 @@ deploy_service() {
       ENV_ARGS=(
         "NEXT_PUBLIC_API_URL=${API_URL}"
         "AUTH_SERVICE_URL=${AUTH_URL}"
-        "JWT_SECRET=${JWT_SECRET}"
-        "NEXTAUTH_SECRET=${JWT_SECRET}"
         "NEXTAUTH_URL=${WEB_URL}"
       )
       ;;
@@ -278,7 +319,8 @@ deploy_service() {
     "${AUTH_ARGS[@]}" \
     ${VPC_DEPLOY_ARGS[@]+"${VPC_DEPLOY_ARGS[@]}"} \
     ${CLOUDSQL_ARGS[@]+"${CLOUDSQL_ARGS[@]}"} \
-    --set-env-vars "${ENV_STRING}"
+    --set-env-vars "${ENV_STRING}" \
+    --set-secrets "${SECRETS_STRING}"
 
   echo ""
   echo "SUCCESS: ${SERVICE_NAME} deployed"
