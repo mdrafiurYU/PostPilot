@@ -126,7 +126,7 @@ const FAQ: Array<{ question: string; answer: string }> = [
 function FooterColumn({ title, links }: { title: string; links: Array<[string, string]> }) {
   return (
     <div>
-      <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">{title}</p>
+      <p className="text-xs font-semibold uppercase tracking-wider text-gray-400">{title}</p>
       <ul className="mt-3 space-y-2 text-sm">
         {links.map(([label, href]) => (
           <li key={label}>
@@ -190,7 +190,7 @@ export default function Home() {
                 </a>
               </div>
 
-              <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-gray-500">
+              <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-gray-400">
                 <span className="inline-flex items-center gap-1.5">
                   <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />
                   AI captions & clips
@@ -210,7 +210,7 @@ export default function Home() {
           </div>
 
           <div className="relative border-t border-white/5">
-            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-3 px-6 py-6 text-[11px] uppercase tracking-[0.2em] text-gray-500">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-3 px-6 py-6 text-[11px] uppercase tracking-[0.2em] text-gray-400">
               <span>Publish to</span>
               {PLATFORMS.map((platform) => (
                 <span key={platform} className="text-gray-400">
@@ -295,7 +295,7 @@ export default function Home() {
                     <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
                       <Icon className="h-5 w-5" />
                     </div>
-                    <span className="text-xs font-semibold text-gray-300">0{index + 1}</span>
+                    <span className="text-xs font-semibold text-gray-500">0{index + 1}</span>
                   </div>
                   <h3 className="mt-4 text-base font-semibold text-gray-900">{title}</h3>
                   <p className="mt-1.5 text-sm leading-relaxed text-gray-500">{body}</p>
@@ -354,7 +354,7 @@ export default function Home() {
                   ['Analytics', 'Explained'],
                 ].map(([label, value]) => (
                   <div key={label} className="rounded-xl border border-gray-100 bg-gray-50 p-4">
-                    <p className="text-xs font-medium uppercase tracking-wider text-gray-400">
+                    <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
                       {label}
                     </p>
                     <p className="mt-1 text-sm font-semibold text-gray-900">{value}</p>

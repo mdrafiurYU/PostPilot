@@ -51,7 +51,7 @@ export default function ResetPasswordPage() {
         <div className="space-y-4">
           <p
             role="alert"
-            className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600"
+            className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
           >
             This reset link is invalid or incomplete. Request a new one.
           </p>
@@ -136,7 +136,7 @@ export default function ResetPasswordPage() {
           {(error || mutation.isError) && (
             <p
               role="alert"
-              className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600"
+              className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
             >
               {error ?? 'This reset link is invalid or has expired. Request a new one.'}
             </p>

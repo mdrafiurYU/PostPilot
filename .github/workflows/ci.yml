@@ -128,3 +128,39 @@ jobs:
 
       - name: Run E2E tests
         run: pnpm --filter @postpilot/web run e2e
+
+  lighthouse:
+    name: Lighthouse
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared packages
+        run: |
+          pnpm --filter @postpilot/types run build
+          pnpm --filter @postpilot/contracts run build
+
+      - name: Build web
+        run: pnpm --filter @postpilot/web run build
+
+      - name: Install Chrome
+        run: pnpm --filter @postpilot/web exec playwright install --with-deps chromium
+
+      - name: Resolve Chrome path
+        run: echo "CHROME_PATH=$(find ~/.cache/ms-playwright -path '*chrome-linux/chrome' -type f | head -1)" >> "$GITHUB_ENV"
+
+      - name: Run Lighthouse CI
+        working-directory: apps/web
+        run: pnpm exec lhci autorun

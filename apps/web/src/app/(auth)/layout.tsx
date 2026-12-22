@@ -48,7 +48,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           </ul>
         </div>
 
-        <p className="relative text-xs text-gray-500">© 2026 PostPilot. All rights reserved.</p>
+        <p className="relative text-xs text-gray-400">© 2026 PostPilot. All rights reserved.</p>
       </aside>
 
       {/* Form panel */}

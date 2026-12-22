@@ -136,13 +136,13 @@ export default function SignupPage() {
 
         <div className="space-y-1.5">
           <Label htmlFor="name">
-            Name <span className="font-normal text-gray-400">(optional)</span>
+            Name <span className="font-normal text-gray-500">(optional)</span>
           </Label>
           <Input id="name" type="text" autoComplete="name" {...register('name')} />
         </div>
 
         {error && (
-          <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
+          <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
             {error}
           </p>
         )}
