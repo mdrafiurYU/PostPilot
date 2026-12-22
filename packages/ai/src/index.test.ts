@@ -94,6 +94,58 @@ describe('chatCompletion', () => {
     ).rejects.toMatchObject({ status: 401 })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
+
+  it('returns tool calls even when content is empty', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        model: 'test/model',
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call_1',
+                  type: 'function',
+                  function: { name: 'get_dashboard', arguments: '{"range":"30d"}' },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    )
+
+    const result = await chatCompletion([{ role: 'user', content: 'how am I doing?' }], {
+      apiKey: 'key',
+      fetchImpl,
+    })
+
+    expect(result.content).toBe('')
+    expect(result.toolCalls).toEqual([
+      { id: 'call_1', name: 'get_dashboard', arguments: '{"range":"30d"}' },
+    ])
+  })
+
+  it('sends tool definitions in the request body', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(okBody))
+
+    await chatCompletion([{ role: 'user', content: 'hi' }], {
+      apiKey: 'key',
+      fetchImpl,
+      tools: [
+        {
+          name: 'get_dashboard',
+          description: 'Get aggregated analytics',
+          parameters: { type: 'object', properties: {} },
+        },
+      ],
+    })
+
+    const body = JSON.parse(fetchImpl.mock.calls[0][1]?.body as string)
+    expect(body.tools[0].function.name).toBe('get_dashboard')
+    expect(body.tool_choice).toBe('auto')
+  })
 })
 
 describe('parseJsonObject', () => {

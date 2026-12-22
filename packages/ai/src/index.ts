@@ -3,9 +3,35 @@
 // Adds the production concerns the services need: request timeouts, retries
 // with backoff, model fallbacks and normalized usage reporting.
 
+export interface ToolCall {
+  id: string
+  name: string
+  arguments: string
+}
+
+export interface AssistantToolCall {
+  id: string
+  type: 'function'
+  function: {
+    name: string
+    arguments: string
+  }
+}
+
 export interface ChatMessage {
-  role: 'system' | 'user' | 'assistant'
+  role: 'system' | 'user' | 'assistant' | 'tool'
   content: string
+  /** Set on `tool` messages to match the assistant's tool call. */
+  tool_call_id?: string
+  /** Set on assistant messages that requested tools. */
+  tool_calls?: AssistantToolCall[]
+}
+
+export interface ToolDefinition {
+  name: string
+  description: string
+  /** JSON schema for the tool arguments. */
+  parameters: Record<string, unknown>
 }
 
 export interface OpenRouterUsage {
@@ -20,6 +46,7 @@ export interface ChatCompletionResult {
   content: string
   model: string
   usage?: OpenRouterUsage
+  toolCalls?: ToolCall[]
 }
 
 export interface RetryInfo {
@@ -38,6 +65,8 @@ export interface ChatCompletionOptions {
   temperature?: number
   timeoutMs?: number
   maxRetries?: number
+  tools?: ToolDefinition[]
+  toolChoice?: 'auto' | 'none'
   signal?: AbortSignal
   fetchImpl?: typeof fetch
   onUsage?: (usage: OpenRouterUsage, model: string) => void
@@ -60,7 +89,16 @@ export class OpenRouterError extends Error {
 
 interface OpenRouterResponse {
   model?: string
-  choices?: Array<{ message?: { content?: string | null } }>
+  choices?: Array<{
+    message?: {
+      content?: string | null
+      tool_calls?: Array<{
+        id: string
+        type?: string
+        function?: { name?: string; arguments?: string }
+      }>
+    }
+  }>
   usage?: {
     prompt_tokens?: number
     completion_tokens?: number
@@ -127,6 +165,19 @@ async function requestOnce(
         messages,
         ...(options.maxTokens != null ? { max_tokens: options.maxTokens } : {}),
         ...(options.temperature != null ? { temperature: options.temperature } : {}),
+        ...(options.tools?.length
+          ? {
+              tools: options.tools.map((tool) => ({
+                type: 'function',
+                function: {
+                  name: tool.name,
+                  description: tool.description,
+                  parameters: tool.parameters,
+                },
+              })),
+              tool_choice: options.toolChoice ?? 'auto',
+            }
+          : {}),
       }),
       signal: controller.signal,
     })
@@ -147,8 +198,21 @@ async function requestOnce(
       throw new OpenRouterError('OpenRouter returned a non-JSON response', { body: text, model })
     }
 
-    const content = data.choices?.[0]?.message?.content?.trim() ?? ''
-    if (!content) {
+    const message = data.choices?.[0]?.message
+    const content = message?.content?.trim() ?? ''
+    const toolCalls: ToolCall[] = (message?.tool_calls ?? []).flatMap((call) =>
+      call.function?.name
+        ? [
+            {
+              id: call.id,
+              name: call.function.name,
+              arguments: call.function.arguments ?? '{}',
+            },
+          ]
+        : [],
+    )
+
+    if (!content && toolCalls.length === 0) {
       throw new OpenRouterError('OpenRouter returned an empty response', { body: text, model })
     }
 
@@ -163,7 +227,12 @@ async function requestOnce(
 
     if (usage) options.onUsage?.(usage, data.model ?? model)
 
-    return { content, model: data.model ?? model, usage }
+    return {
+      content,
+      model: data.model ?? model,
+      usage,
+      ...(toolCalls.length ? { toolCalls } : {}),
+    }
   } catch (error) {
     if (error instanceof OpenRouterError) throw error
     if (controller.signal.aborted) {

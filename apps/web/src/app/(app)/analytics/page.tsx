@@ -8,6 +8,7 @@ import type { DashboardSeriesPoint } from '@/types'
 import { analyticsKeys, getDashboard } from '@/lib/api/analytics'
 import { formatMetric } from '@/lib/validation'
 import MetricCard from '@/components/analytics/MetricCard'
+import { CopilotPanel } from '@/components/analytics/CopilotPanel'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -125,6 +126,8 @@ export default function AnalyticsPage() {
           </>
         )}
       </div>
+
+      <CopilotPanel rangeDays={Number(range.replace('d', ''))} />
 
       {data?.by_platform && data.by_platform.length > 0 && (
         <section className="flex flex-col gap-3">

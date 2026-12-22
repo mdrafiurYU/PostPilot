@@ -97,6 +97,14 @@ export async function getChannelById(id: string): Promise<Channel | null> {
   return rowToChannel(result.rows[0])
 }
 
+export async function getChannelsByCreator(creatorId: string): Promise<Channel[]> {
+  const result = await pool.query(
+    'SELECT * FROM channels WHERE creator_id = $1 ORDER BY created_at DESC',
+    [creatorId],
+  )
+  return result.rows.map(rowToChannel)
+}
+
 // ─── PostMetrics queries ──────────────────────────────────────────────────────
 
 export async function insertPostMetrics(metrics: PostMetrics): Promise<PostMetrics> {
