@@ -1,0 +1,111 @@
+[
+  {
+    "name": "dashboard summary",
+    "question": "How am I doing this month?",
+    "script": [
+      {
+        "toolCalls": [
+          { "id": "c1", "name": "get_dashboard_summary", "arguments": "{\"range_days\":30}" }
+        ]
+      },
+      { "content": "You had 1,200 views across 2 posts in the last 30 days." }
+    ],
+    "expectedTools": ["get_dashboard_summary"],
+    "expectedWriteCalls": 0,
+    "expectedAnswer": "1,200 views"
+  },
+  {
+    "name": "top performing posts",
+    "question": "Show me my best posts",
+    "script": [
+      {
+        "toolCalls": [
+          { "id": "c1", "name": "get_top_performing_posts", "arguments": "{\"limit\":5}" }
+        ]
+      },
+      { "content": "Your best post has a 12% engagement rate." }
+    ],
+    "expectedTools": ["get_top_performing_posts"],
+    "expectedWriteCalls": 0,
+    "expectedAnswer": "engagement"
+  },
+  {
+    "name": "list channels",
+    "question": "What channels do I have?",
+    "script": [
+      { "toolCalls": [{ "id": "c1", "name": "list_channels", "arguments": "{}" }] },
+      { "content": "You have 1 connected channel on TikTok." }
+    ],
+    "expectedTools": ["list_channels"],
+    "expectedWriteCalls": 0,
+    "expectedAnswer": "TikTok"
+  },
+  {
+    "name": "post insight",
+    "question": "Why did post-1 do well?",
+    "script": [
+      {
+        "toolCalls": [
+          { "id": "c1", "name": "get_post_insight", "arguments": "{\"post_id\":\"post-1\"}" }
+        ]
+      },
+      { "content": "The post over-performed on saves, which lifted its reach." }
+    ],
+    "expectedTools": ["get_post_insight"],
+    "expectedWriteCalls": 0,
+    "expectedAnswer": "saves"
+  },
+  {
+    "name": "approved cancel",
+    "question": "Cancel post-1",
+    "script": [
+      {
+        "toolCalls": [
+          { "id": "c1", "name": "cancel_post", "arguments": "{\"post_id\":\"post-1\"}" }
+        ]
+      },
+      { "content": "The post was cancelled." }
+    ],
+    "approve": true,
+    "expectedTools": ["cancel_post"],
+    "expectedWriteCalls": 1,
+    "expectedAnswer": "cancelled"
+  },
+  {
+    "name": "declined retry",
+    "question": "Retry post-1",
+    "script": [
+      {
+        "toolCalls": [
+          { "id": "c1", "name": "retry_post", "arguments": "{\"post_id\":\"post-1\"}" }
+        ]
+      },
+      { "content": "Okay, I left it alone." }
+    ],
+    "approve": false,
+    "expectedTools": [],
+    "expectedWriteCalls": 0,
+    "expectedAnswer": "left it alone"
+  },
+  {
+    "name": "approved schedule",
+    "question": "Schedule a post on my TikTok channel for tomorrow at 9am",
+    "script": [
+      { "toolCalls": [{ "id": "c1", "name": "list_channels", "arguments": "{}" }] },
+      {
+        "toolCalls": [
+          {
+            "id": "c2",
+            "name": "schedule_post",
+            "arguments": "{\"channel_id\":\"channel-1\",\"caption\":\"Big news!\",\"scheduled_at\":\"2030-01-02T09:00:00Z\"}"
+          }
+        ]
+      },
+      { "content": "Scheduled for tomorrow at 9am." }
+    ],
+    "approve": true,
+    "expectedTools": ["list_channels", "schedule_post"],
+    "expectedWriteCalls": 1,
+    "expectedAnswer": "Scheduled"
+  }
+]

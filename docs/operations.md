@@ -60,6 +60,18 @@ gcloud billing budgets list --billing-account 013D4D-F05628-35E368
 gcloud secrets list --project postpilot-prod-1c3dc2
 ```
 
+## Copilot guardrails
+
+- Every write action (`schedule_post`, `cancel_post`, `retry_post`) requires an
+  explicit approval from the user.
+- Approved and declined actions are recorded in the `copilot_actions` table
+  (thread, creator, tool, arguments, decision, result).
+- The API gateway limits copilot traffic to 10 requests per creator per minute.
+- Per-run limits are configurable with `COPILOT_MAX_STEPS` (default 6) and
+  `COPILOT_MAX_TOKENS` (default 1024 per model call).
+- Deterministic scenario evals live in `services/analytics-engine/evals/copilot.json`
+  and run with `pnpm --filter @postpilot/analytics-engine test`.
+
 ## Network posture
 
 - `web` and `api-gateway` are the only internet-facing services.

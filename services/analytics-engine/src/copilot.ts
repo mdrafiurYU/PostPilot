@@ -12,7 +12,7 @@ import {
   interrupt,
   isInterrupted,
 } from '@langchain/langgraph'
-import type { BaseCheckpointSaver } from '@langchain/langgraph'
+import type { BaseCheckpointSaver, LangGraphRunnableConfig } from '@langchain/langgraph'
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres'
 import { chatCompletion } from '@postpilot/ai'
 import type { ChatMessage, OpenRouterUsage } from '@postpilot/ai'
@@ -26,10 +26,13 @@ import {
   summarizeWrite,
 } from './copilotTools.js'
 import type { WriteToolExecutor } from './copilotTools.js'
+import { insertCopilotAction } from './db.js'
+import type { CopilotActionInput } from './db.js'
 
 const logger = createLogger('analytics-engine')
 
-const MAX_STEPS = 6
+const MAX_STEPS = Math.max(1, Number(process.env.COPILOT_MAX_STEPS ?? 6))
+const MAX_TOKENS = Math.max(128, Number(process.env.COPILOT_MAX_TOKENS ?? 1024))
 
 export interface PendingWrite {
   id: string
@@ -52,6 +55,7 @@ export interface CopilotRunResult {
   toolCalls: CopilotToolTrace[]
   model?: string
   usage?: OpenRouterUsage
+  costUsd?: number
 }
 
 export class CopilotThreadNotFoundError extends Error {
@@ -88,6 +92,10 @@ const CopilotState = Annotation.Root({
     reducer: (_left, right) => right,
     default: () => undefined,
   }),
+  costUsd: Annotation<number>({
+    reducer: (left, right) => left + right,
+    default: () => 0,
+  }),
   steps: Annotation<number>({ reducer: (left, right) => left + right, default: () => 0 }),
 })
 
@@ -111,11 +119,13 @@ interface CopilotGraphOptions {
   checkpointer: BaseCheckpointSaver
   llm?: typeof chatCompletion
   executeWrite?: WriteToolExecutor
+  audit?: (entry: CopilotActionInput) => Promise<void>
 }
 
 export function buildCopilotGraph(options: CopilotGraphOptions) {
   const llm = options.llm ?? chatCompletion
   const executeWrite = options.executeWrite ?? executeWriteTool
+  const audit = options.audit ?? insertCopilotAction
   const tools = getToolDefinitions()
 
   async function agentNode(state: CopilotStateType) {
@@ -129,7 +139,7 @@ export function buildCopilotGraph(options: CopilotGraphOptions) {
     const result = await llm(state.messages, {
       tools,
       temperature: 0.2,
-      maxTokens: 1024,
+      maxTokens: MAX_TOKENS,
       onUsage: (usage, model) => logger.info({ usage, model }, '[copilot] OpenRouter usage'),
       onRetry: ({ model, attempt, status }) =>
         logger.warn({ model, attempt, status }, '[copilot] retrying OpenRouter request'),
@@ -194,11 +204,15 @@ export function buildCopilotGraph(options: CopilotGraphOptions) {
       steps: 1,
       model: result.model,
       usage: result.usage,
+      costUsd: result.usage?.cost ?? 0,
       ...(toolCalls.length === 0 ? { answer: result.content } : {}),
     }
   }
 
-  async function approvalNode(state: CopilotStateType) {
+  async function approvalNode(
+    state: CopilotStateType,
+    config: LangGraphRunnableConfig,
+  ) {
     const [action, ...rest] = state.pendingWrites
     if (!action) return {}
 
@@ -209,17 +223,17 @@ export function buildCopilotGraph(options: CopilotGraphOptions) {
       return { pendingWrites: rest }
     }
 
+    const threadId = String(config.configurable?.thread_id ?? '')
+    let args: Record<string, unknown> = {}
+    try {
+      args = action.arguments ? (JSON.parse(action.arguments) as Record<string, unknown>) : {}
+    } catch {
+      args = {}
+    }
+
     if (decision?.approved) {
       let output: unknown
       try {
-        let args: Record<string, unknown> = {}
-        try {
-          args = action.arguments
-            ? (JSON.parse(action.arguments) as Record<string, unknown>)
-            : {}
-        } catch {
-          args = {}
-        }
         output = await executeWrite(action.name, args, {
           creatorId: state.creatorId,
           authorization: state.authorization,
@@ -227,6 +241,15 @@ export function buildCopilotGraph(options: CopilotGraphOptions) {
       } catch (error) {
         output = { error: error instanceof Error ? error.message : String(error) }
       }
+
+      await audit({
+        threadId,
+        creatorId: state.creatorId,
+        toolName: action.name,
+        toolArguments: args,
+        approved: true,
+        result: output,
+      }).catch((error) => logger.error({ error }, '[copilot] failed to write audit log'))
 
       return {
         pendingWrites: rest,
@@ -241,6 +264,15 @@ export function buildCopilotGraph(options: CopilotGraphOptions) {
         ],
       }
     }
+
+    await audit({
+      threadId,
+      creatorId: state.creatorId,
+      toolName: action.name,
+      toolArguments: args,
+      approved: false,
+      result: { declined: true },
+    }).catch((error) => logger.error({ error }, '[copilot] failed to write audit log'))
 
     return {
       pendingWrites: rest,
@@ -302,6 +334,7 @@ function toResult(threadId: string, state: unknown): CopilotRunResult {
       toolCalls,
       model: values.model,
       usage: values.usage,
+      costUsd: values.costUsd ?? 0,
     }
   }
 
@@ -312,6 +345,7 @@ function toResult(threadId: string, state: unknown): CopilotRunResult {
     toolCalls,
     model: values.model,
     usage: values.usage,
+    costUsd: values.costUsd ?? 0,
   }
 }
 
@@ -344,7 +378,12 @@ export async function startCopilot(input: {
     { configurable: { thread_id: threadId } },
   )
 
-  return toResult(threadId, state)
+  const result = toResult(threadId, state)
+  logger.info(
+    { threadId, status: result.status, costUsd: result.costUsd, model: result.model },
+    '[copilot] run finished',
+  )
+  return result
 }
 
 export async function resumeCopilot(input: {
@@ -369,5 +408,15 @@ export async function resumeCopilot(input: {
     config,
   )
 
-  return toResult(input.threadId, state)
+  const result = toResult(input.threadId, state)
+  logger.info(
+    {
+      threadId: input.threadId,
+      status: result.status,
+      costUsd: result.costUsd,
+      model: result.model,
+    },
+    '[copilot] run resumed',
+  )
+  return result
 }

@@ -160,6 +160,20 @@ const authRateLimit = rateLimit({
   },
 })
 
+// The copilot runs an LLM loop, so it gets a much tighter per-creator limit.
+const copilotRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () =>
+    process.env.NODE_ENV === 'test' || process.env.COPILOT_RATE_LIMIT_DISABLED === 'true',
+  keyGenerator: (req: Request) => req.creator?.creator_id ?? req.ip ?? 'unknown',
+  handler: (_req: Request, res: Response) => {
+    res.status(429).json({ error: 'Too many copilot requests. Please wait a moment.' })
+  },
+})
+
 // ─── Proxy factory ─────────────────────────────────────────────────────────
 // Express strips the mount path before the middleware runs, so it is
 // restored here to keep downstream routes like /assets/:id intact.
@@ -239,6 +253,7 @@ app.use('/auth', authProxy)
 app.use('/channels', proxy(SERVICES.auth, '/channels'))
 app.use('/posts', proxy(SERVICES.publishing, '/posts'))
 app.use('/batches', proxy(SERVICES.publishing, '/batches'))
+app.use('/analytics/copilot', copilotRateLimit)
 app.use('/analytics', proxy(SERVICES.analytics, '/analytics'))
 app.use('/targeting', proxy(SERVICES.targeting, '/targeting'))
 app.use('/notifications', proxy(SERVICES.notification, '/notifications'))

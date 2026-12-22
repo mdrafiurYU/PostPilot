@@ -105,6 +105,33 @@ export async function getChannelsByCreator(creatorId: string): Promise<Channel[]
   return result.rows.map(rowToChannel)
 }
 
+// ─── Copilot audit log ───────────────────────────────────────────────────────
+
+export interface CopilotActionInput {
+  threadId: string
+  creatorId: string
+  toolName: string
+  toolArguments: Record<string, unknown>
+  approved: boolean
+  result?: unknown
+}
+
+export async function insertCopilotAction(action: CopilotActionInput): Promise<void> {
+  await pool.query(
+    `INSERT INTO copilot_actions
+       (thread_id, creator_id, tool_name, tool_arguments, approved, result)
+     VALUES ($1,$2,$3,$4,$5,$6)`,
+    [
+      action.threadId,
+      action.creatorId,
+      action.toolName,
+      JSON.stringify(action.toolArguments),
+      action.approved,
+      action.result === undefined ? null : JSON.stringify(action.result),
+    ],
+  )
+}
+
 // ─── PostMetrics queries ──────────────────────────────────────────────────────
 
 export async function insertPostMetrics(metrics: PostMetrics): Promise<PostMetrics> {
