@@ -9,6 +9,9 @@ import FilterBar from '@/components/calendar/FilterBar'
 import CalendarGrid from '@/components/calendar/CalendarGrid'
 import MonthView from '@/components/calendar/MonthView'
 import PostDetailDrawer from '@/components/calendar/PostDetailDrawer'
+import { Button } from '@/components/ui/button'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useToast } from '@/components/ui/toast'
 import type { Platform, Channel, Post, PostStatus } from '@/types'
 
 export default function CalendarPage() {
@@ -21,6 +24,7 @@ export default function CalendarPage() {
   const [view, setView] = useState<'list' | 'month'>('list')
   const [month, setMonth] = useState(() => new Date())
   const [selectedPost, setSelectedPost] = useState<Post | null>(null)
+  const { toast } = useToast()
 
   const { data: posts, isLoading, isError, refetch } = useQuery({
     queryKey: postsKeys.all,
@@ -49,64 +53,94 @@ export default function CalendarPage() {
   }
   const channels = Array.from(channelMap.values())
 
+  async function runAction(action: () => Promise<void>, success: string, failure: string) {
+    try {
+      await action()
+      await queryClient.invalidateQueries({ queryKey: ['posts'] })
+      toast({ title: success, variant: 'success' })
+    } catch (err) {
+      toast({
+        title: failure,
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error',
+      })
+    }
+  }
+
   async function handleCancelPost(id: string) {
-    await cancelPost(id)
-    queryClient.invalidateQueries({ queryKey: ['posts'] })
+    await runAction(
+      async () => {
+        await cancelPost(id)
+      },
+      'Post cancelled',
+      'Could not cancel post',
+    )
   }
 
   async function handleReschedulePost(id: string, newDate: string) {
-    await reschedulePost(id, new Date(newDate))
-    queryClient.invalidateQueries({ queryKey: ['posts'] })
+    await runAction(
+      async () => {
+        await reschedulePost(id, new Date(newDate))
+      },
+      'Post rescheduled',
+      'Could not reschedule post',
+    )
   }
 
   async function handleRetryPost(id: string) {
-    await retryPost(id)
-    queryClient.invalidateQueries({ queryKey: ['posts'] })
+    await runAction(
+      async () => {
+        await retryPost(id)
+      },
+      'Post queued for retry',
+      'Could not retry post',
+    )
   }
 
   if (isError) {
     return (
       <div className="p-6">
-        <p className="text-sm text-red-600 mb-2">Failed to load posts.</p>
-        <button
-          onClick={() => refetch()}
-          className="text-sm px-3 py-1.5 rounded border border-gray-300 hover:bg-gray-50"
-        >
-          Retry
-        </button>
+        <div className="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>Failed to load posts.</span>
+          <Button
+            variant="link"
+            size="sm"
+            className="h-auto p-0 text-red-700"
+            onClick={() => refetch()}
+          >
+            Retry
+          </Button>
+        </div>
       </div>
     )
   }
 
   return (
-    <div className="p-6 flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <FilterBar
-          platforms={platforms}
-          channels={channels}
-          statuses={statuses}
-          selectedPlatform={selectedPlatform}
-          selectedChannelId={selectedChannelId}
-          selectedStatus={selectedStatus}
-          onPlatformChange={setSelectedPlatform}
-          onChannelChange={setSelectedChannelId}
-          onStatusChange={setSelectedStatus}
-        />
-        <div className="flex gap-1 rounded-lg border border-gray-200 bg-white p-1">
-          {(['list', 'month'] as const).map((v) => (
-            <button
-              key={v}
-              onClick={() => setView(v)}
-              aria-pressed={view === v}
-              className={`rounded px-3 py-1 text-sm font-medium capitalize transition-colors ${
-                view === v ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:bg-gray-100'
-              }`}
-            >
-              {v}
-            </button>
-          ))}
+    <div className="flex flex-col gap-4 p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold text-gray-900">Calendar</h1>
+          <p className="mt-1 text-sm text-gray-500">Your scheduled and published posts.</p>
         </div>
+        <Tabs value={view} onValueChange={(value) => setView(value as 'list' | 'month')}>
+          <TabsList>
+            <TabsTrigger value="list">List</TabsTrigger>
+            <TabsTrigger value="month">Month</TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
+
+      <FilterBar
+        platforms={platforms}
+        channels={channels}
+        statuses={statuses}
+        selectedPlatform={selectedPlatform}
+        selectedChannelId={selectedChannelId}
+        selectedStatus={selectedStatus}
+        onPlatformChange={setSelectedPlatform}
+        onChannelChange={setSelectedChannelId}
+        onStatusChange={setSelectedStatus}
+      />
 
       {view === 'list' ? (
         <CalendarGrid

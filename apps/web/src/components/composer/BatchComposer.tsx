@@ -1,14 +1,22 @@
-"use client"
+'use client'
 
 import { useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { useQuery } from '@tanstack/react-query'
+import { Plus, Trash2 } from 'lucide-react'
 import { createBatch } from '@/lib/api/batches'
 import { createPost } from '@/lib/api/posts'
 import { getAssets, assetsKeys } from '@/lib/api/assets'
 import { getChannels, channelsKeys } from '@/lib/api/channels'
 import { useBatchStatus } from '@/hooks/useBatchStatus'
 import { validateBatchSize } from '@/lib/validation'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
+import { useToast } from '@/components/ui/toast'
 
 interface PostEntry {
   assetId: string
@@ -25,13 +33,11 @@ function BatchStatusView({ batchId }: { batchId: string }) {
   const statusMap = useBatchStatus(batchId)
   return (
     <div className="mt-4 flex flex-col gap-1">
-      {statusMap.size === 0 && (
-        <p className="text-sm text-gray-500">Waiting for status updates…</p>
-      )}
+      {statusMap.size === 0 && <p className="text-sm text-gray-500">Waiting for status updates…</p>}
       {Array.from(statusMap.entries()).map(([postId, status]) => (
-        <div key={postId} className="flex gap-2 text-sm">
+        <div key={postId} className="flex items-center gap-2 text-sm">
           <span className="font-mono text-gray-500">{postId}</span>
-          <span className="font-medium">{status}</span>
+          <Badge variant="secondary">{status}</Badge>
         </div>
       ))}
     </div>
@@ -46,6 +52,7 @@ export function BatchComposer() {
   const [batchError, setBatchError] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
+  const { toast } = useToast()
 
   const { data: assets = [] } = useQuery({
     queryKey: assetsKeys.all,
@@ -61,7 +68,10 @@ export function BatchComposer() {
 
   function handleAddPost() {
     const validation = validateBatchSize(posts.length + 1)
-    if (!validation.valid) { setBatchError(validation.error); return }
+    if (!validation.valid) {
+      setBatchError(validation.error)
+      return
+    }
     setBatchError(null)
     setPosts((prev) => [...prev, emptyPost()])
   }
@@ -78,9 +88,28 @@ export function BatchComposer() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setSubmitError(null)
+
     const validation = validateBatchSize(posts.length)
-    if (!validation.valid) { setSubmitError(validation.error); return }
-    if (!creatorId) { setSubmitError('You must be signed in to create a batch.'); return }
+    if (!validation.valid) {
+      setSubmitError(validation.error)
+      return
+    }
+    if (!creatorId) {
+      setSubmitError('You must be signed in to create a batch.')
+      return
+    }
+    for (let index = 0; index < posts.length; index++) {
+      const post = posts[index]
+      if (!post.channelId) {
+        setSubmitError(`Post ${index + 1}: choose a channel.`)
+        return
+      }
+      if (!post.scheduledAt) {
+        setSubmitError(`Post ${index + 1}: choose a scheduled time.`)
+        return
+      }
+    }
+
     try {
       // Create each post first, then group them into a batch.
       const postIds: string[] = []
@@ -102,6 +131,7 @@ export function BatchComposer() {
       })
       setBatchId(batch.id)
       setSuccess(true)
+      toast({ title: 'Batch created', variant: 'success' })
     } catch (err: unknown) {
       setSubmitError(err instanceof Error ? err.message : 'Failed to create batch.')
     }
@@ -109,69 +139,119 @@ export function BatchComposer() {
 
   if (success && batchId) {
     return (
-      <div className="flex flex-col gap-4 max-w-2xl">
-        <div className="rounded border border-green-300 bg-green-50 p-4 text-green-800 text-sm">
-          Batch created successfully! Tracking status…
+      <Card className="flex max-w-2xl flex-col gap-4 p-6">
+        <div>
+          <h2 className="text-base font-semibold text-gray-900">Batch created successfully</h2>
+          <p className="mt-1 text-sm text-gray-500">Tracking the status of each post…</p>
         </div>
         <BatchStatusView batchId={batchId} />
-      </div>
+        <Button
+          variant="outline"
+          className="self-start"
+          onClick={() => {
+            setSuccess(false)
+            setBatchId(null)
+            setPosts([emptyPost()])
+          }}
+        >
+          Create another batch
+        </Button>
+      </Card>
     )
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-6 max-w-2xl">
+    <form onSubmit={handleSubmit} className="flex max-w-2xl flex-col gap-6">
       <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold">Batch Composer</h2>
-        <button type="button" onClick={handleAddPost}
-          className="rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700">
-          Add Post
-        </button>
+        <div>
+          <h2 className="text-base font-semibold text-gray-900">Batch composer</h2>
+          <p className="mt-0.5 text-sm text-gray-500">Queue several posts at once.</p>
+        </div>
+        <Button type="button" size="sm" onClick={handleAddPost}>
+          <Plus className="h-4 w-4" />
+          Add post
+        </Button>
       </div>
 
-      {batchError && <p className="text-sm text-red-500" role="alert">{batchError}</p>}
+      {batchError && (
+        <p className="text-sm text-red-600" role="alert">
+          {batchError}
+        </p>
+      )}
 
       <div className="flex flex-col gap-4">
         {posts.map((post, index) => (
-          <div key={index} className="rounded border border-gray-200 p-4 flex flex-col gap-3">
+          <Card key={index} className="flex flex-col gap-3 p-4">
             <div className="flex items-center justify-between">
               <span className="text-sm font-medium text-gray-700">Post {index + 1}</span>
-              <button type="button" onClick={() => handleRemovePost(index)}
-                className="text-sm text-red-500 hover:text-red-700">
-                Remove
-              </button>
+              {posts.length > 1 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => handleRemovePost(index)}
+                  className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Remove
+                </Button>
+              )}
             </div>
-            <select value={post.assetId}
+
+            <Select
+              value={post.assetId}
               onChange={(e) => handleChange(index, 'assetId', e.target.value)}
-              className="rounded border border-gray-300 p-2 text-sm">
+              aria-label={`Asset for post ${index + 1}`}
+            >
               <option value="">— choose an asset —</option>
               {assets.map((a) => (
-                <option key={a.id} value={a.id}>{a.filename}</option>
+                <option key={a.id} value={a.id}>
+                  {a.filename}
+                </option>
               ))}
-            </select>
-            <select value={post.channelId}
+            </Select>
+
+            <Select
+              value={post.channelId}
               onChange={(e) => handleChange(index, 'channelId', e.target.value)}
-              className="rounded border border-gray-300 p-2 text-sm">
+              aria-label={`Channel for post ${index + 1}`}
+            >
               <option value="">— choose a channel —</option>
               {channels.map((c) => (
-                <option key={c.id} value={c.id}>{c.platform_username} ({c.platform})</option>
+                <option key={c.id} value={c.id}>
+                  {c.platform_username} ({c.platform})
+                </option>
               ))}
-            </select>
-            <textarea value={post.caption}
+            </Select>
+
+            <Textarea
+              value={post.caption}
               onChange={(e) => handleChange(index, 'caption', e.target.value)}
-              className="rounded border border-gray-300 p-2 text-sm" rows={2} placeholder="Caption…" />
-            <input type="datetime-local" value={post.scheduledAt}
+              className="min-h-[80px]"
+              rows={2}
+              placeholder="Caption…"
+              aria-label={`Caption for post ${index + 1}`}
+            />
+
+            <Input
+              type="datetime-local"
+              value={post.scheduledAt}
               onChange={(e) => handleChange(index, 'scheduledAt', e.target.value)}
-              className="rounded border border-gray-300 p-2 text-sm" />
-          </div>
+              aria-label={`Schedule for post ${index + 1}`}
+            />
+          </Card>
         ))}
       </div>
 
-      {submitError && <p className="text-sm text-red-500" role="alert">{submitError}</p>}
+      {submitError && (
+        <p className="text-sm text-red-600" role="alert">
+          {submitError}
+        </p>
+      )}
 
-      <button type="submit"
-        className="rounded bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 self-start">
-        Create Batch
-      </button>
+      <Button type="submit" className="self-start">
+        Create batch
+      </Button>
     </form>
   )
 }

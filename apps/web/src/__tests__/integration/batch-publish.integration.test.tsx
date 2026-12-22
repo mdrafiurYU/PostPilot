@@ -67,6 +67,7 @@ vi.mock('next-auth/react', () => ({
 import { createBatch } from '@/lib/api/batches'
 import { createPost } from '@/lib/api/posts'
 import { BatchComposer } from '@/components/composer/BatchComposer'
+import { ToastProvider } from '@/components/ui/toast'
 
 // ─── SSE reader mock ─────────────────────────────────────────────────────────
 
@@ -102,9 +103,24 @@ function renderComposer() {
   const qc = makeQueryClient()
   return render(
     <QueryClientProvider client={qc}>
-      <BatchComposer />
+      <ToastProvider>
+        <BatchComposer />
+      </ToastProvider>
     </QueryClientProvider>,
   )
+}
+
+async function fillFirstPost() {
+  await waitFor(() => {
+    const selects = screen.getAllByRole('combobox')
+    expect(selects[0].querySelector('option[value="asset-1"]')).toBeTruthy()
+    expect(selects[1].querySelector('option[value="ch-1"]')).toBeTruthy()
+  })
+
+  const selects = screen.getAllByRole('combobox')
+  await userEvent.selectOptions(selects[0], 'asset-1')
+  await userEvent.selectOptions(selects[1], 'ch-1')
+  await userEvent.type(screen.getByLabelText('Schedule for post 1'), '2030-01-01T10:00')
 }
 
 describe('Batch publish flow integration', () => {
@@ -148,6 +164,7 @@ describe('Batch publish flow integration', () => {
     await userEvent.selectOptions(selects[0], 'asset-1')
     await userEvent.selectOptions(selects[1], 'ch-1')
 
+    await fillFirstPost()
     await userEvent.click(screen.getByRole('button', { name: /create batch/i }))
 
     await waitFor(() => {
@@ -167,6 +184,7 @@ describe('Batch publish flow integration', () => {
   it('opens the SSE stream for the batch after creation', async () => {
     renderComposer()
 
+    await fillFirstPost()
     await userEvent.click(screen.getByRole('button', { name: /create batch/i }))
 
     await waitFor(() => {
@@ -186,6 +204,7 @@ describe('Batch publish flow integration', () => {
   it('displays per-post status updates received via SSE', async () => {
     renderComposer()
 
+    await fillFirstPost()
     await userEvent.click(screen.getByRole('button', { name: /create batch/i }))
     await waitFor(() => {
       expect(screen.getByText(/batch created successfully/i)).toBeInTheDocument()
@@ -210,6 +229,7 @@ describe('Batch publish flow integration', () => {
   it('shows multiple post statuses simultaneously', async () => {
     renderComposer()
 
+    await fillFirstPost()
     await userEvent.click(screen.getByRole('button', { name: /create batch/i }))
     await waitFor(() => {
       expect(screen.getByText(/batch created successfully/i)).toBeInTheDocument()
@@ -247,6 +267,7 @@ describe('Batch publish flow integration', () => {
   it('includes JWT token in the SSE request', async () => {
     renderComposer()
 
+    await fillFirstPost()
     await userEvent.click(screen.getByRole('button', { name: /create batch/i }))
 
     await waitFor(() => {

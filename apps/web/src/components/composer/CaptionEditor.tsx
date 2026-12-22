@@ -1,8 +1,9 @@
-"use client"
+'use client'
 
 import { useState } from 'react'
 import type { Platform } from '@/types'
 import { appendHashtag } from '@/lib/validation'
+import { Textarea } from '@/components/ui/textarea'
 
 const CHAR_LIMITS: Record<string, number> = {
   tiktok: 2200,
@@ -32,21 +33,22 @@ export function CaptionEditor({ value, onChange, platform }: CaptionEditorProps)
 
   return (
     <div className="flex flex-col gap-1">
-      <textarea
-        className="w-full rounded border border-gray-300 p-2 text-sm resize-y min-h-[120px] focus:outline-none focus:ring-2 focus:ring-blue-500"
+      <Textarea
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onBlur={() => setBlurred(true)}
         placeholder="Write your caption..."
         aria-label="Caption"
+        className="min-h-[120px] resize-y"
       />
       <div className="flex items-center justify-between text-xs">
-        <span className={isOverLimit ? 'text-red-500' : 'text-gray-500'}>
+        <span className={isOverLimit ? 'font-medium text-red-600' : 'text-gray-500'}>
           {value.length} / {limit}
         </span>
+        {platform && <span className="capitalize text-gray-400">{platform}</span>}
       </div>
       {blurred && isOverLimit && (
-        <p className="text-xs text-red-500" role="alert">
+        <p className="text-xs text-red-600" role="alert">
           Caption exceeds the character limit{platform ? ` for ${platform}` : ''}
         </p>
       )}

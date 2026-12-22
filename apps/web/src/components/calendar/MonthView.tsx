@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import type { Post } from '@/types'
+import { Button } from '@/components/ui/button'
 
 interface MonthViewProps {
   posts: Post[]
@@ -29,7 +30,7 @@ function statusColor(status: Post['status']): string {
     case 'failed':
       return 'bg-red-100 text-red-700'
     case 'publishing':
-      return 'bg-blue-100 text-blue-700'
+      return 'bg-amber-100 text-amber-700'
     case 'cancelled':
       return 'bg-gray-100 text-gray-500 line-through'
     default:
@@ -80,23 +81,25 @@ export default function MonthView({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
-        <button
+        <Button
+          variant="outline"
+          size="sm"
           onClick={() => onMonthChange(new Date(year, monthIndex - 1, 1))}
-          className="rounded border border-gray-300 px-3 py-1 text-sm hover:bg-gray-50"
           aria-label="Previous month"
         >
           ←
-        </button>
+        </Button>
         <h2 className="text-sm font-semibold text-gray-700">
           {month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
         </h2>
-        <button
+        <Button
+          variant="outline"
+          size="sm"
           onClick={() => onMonthChange(new Date(year, monthIndex + 1, 1))}
-          className="rounded border border-gray-300 px-3 py-1 text-sm hover:bg-gray-50"
           aria-label="Next month"
         >
           →
-        </button>
+        </Button>
       </div>
 
       <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-gray-500">
@@ -109,7 +112,7 @@ export default function MonthView({
 
       <div className="grid grid-cols-7 gap-1">
         {cells.map((cellDate, index) => {
-          if (!cellDate) return <div key={`empty-${index}`} className="min-h-[92px] rounded bg-gray-50" />
+          if (!cellDate) return <div key={`empty-${index}`} className="min-h-[72px] sm:min-h-[92px] rounded bg-gray-50" />
 
           const key = dateKey(cellDate)
           const dayPosts = postsByDay.get(key) ?? []
@@ -124,7 +127,7 @@ export default function MonthView({
               }}
               onDragLeave={() => setDragOver((current) => (current === key ? null : current))}
               onDrop={(e) => handleDrop(e, cellDate)}
-              className={`min-h-[92px] rounded border p-1 text-left transition-colors ${
+              className={`min-h-[72px] sm:min-h-[92px] rounded border p-1 text-left transition-colors ${
                 dragOver === key
                   ? 'border-indigo-400 bg-indigo-50'
                   : 'border-gray-200 bg-white'
@@ -165,7 +168,21 @@ export default function MonthView({
         })}
       </div>
 
-      <p className="text-xs text-gray-400">
+      <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500">
+        {[
+          { label: 'Scheduled', dot: 'bg-indigo-400' },
+          { label: 'Published', dot: 'bg-green-400' },
+          { label: 'Failed', dot: 'bg-red-400' },
+          { label: 'Cancelled', dot: 'bg-gray-400' },
+        ].map(({ label, dot }) => (
+          <span key={label} className="inline-flex items-center gap-1.5">
+            <span className={`h-2.5 w-2.5 rounded-full ${dot}`} />
+            {label}
+          </span>
+        ))}
+      </div>
+
+      <p className="text-xs text-gray-500">
         Tip: drag a post onto another day to reschedule it (the time of day is kept).
       </p>
     </div>
