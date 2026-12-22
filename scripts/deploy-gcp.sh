@@ -46,6 +46,10 @@ IMAGE_TAG="${IMAGE_TAG:-latest}"
 
 CLOUD_RUN_SA="${CLOUD_RUN_SA:-postpilot-cloud-run@${GCP_PROJECT_ID}.iam.gserviceaccount.com}"
 
+# The copilot calls back through the public gateway for approved write actions.
+PROJECT_NUMBER="${PROJECT_NUMBER:-$(gcloud projects describe "${GCP_PROJECT_ID}" --format='value(projectNumber)' 2>/dev/null || true)}"
+API_GATEWAY_URL="${API_GATEWAY_URL:-}"
+
 #######################################
 # Validate secrets
 #######################################
@@ -204,6 +208,11 @@ deploy_service() {
       ENV_ARGS+=(
         "OPENROUTER_API_KEY=${OPENROUTER_API_KEY}"
       )
+      if [[ -n "${API_GATEWAY_URL}" ]]; then
+        ENV_ARGS+=("API_GATEWAY_URL=${API_GATEWAY_URL}")
+      elif [[ -n "${PROJECT_NUMBER}" ]]; then
+        ENV_ARGS+=("API_GATEWAY_URL=https://api-gateway-${PROJECT_NUMBER}.${GCP_REGION}.run.app")
+      fi
       ;;
 
     auth-service)

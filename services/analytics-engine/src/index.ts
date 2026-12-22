@@ -12,7 +12,7 @@ import type { Platform, PostMetrics } from '@postpilot/types'
 import type { PostPublishedEvent } from '@postpilot/events'
 import { handlePostPublished } from './metricIngestion.js'
 import { generateDoMoreLikeThis } from './recommendations.js'
-import { runCopilot } from './copilot.js'
+import { CopilotThreadNotFoundError, resumeCopilot, startCopilot } from './copilot.js'
 import { subscribe, startConsuming, disconnect } from './messageBus.js'
 import {
   getMetricsByPostId,
@@ -123,7 +123,7 @@ app.get('/analytics/channels/:channelId/recommendation', async (req: Request, re
   return res.status(200).json({ channel_id: channelId, recommendation })
 })
 
-// ─── POST /analytics/copilot — read-only analytics assistant ─────────────────
+// ─── POST /analytics/copilot — analytics assistant ───────────────────────────
 
 app.post('/analytics/copilot', async (req: Request, res: Response) => {
   const headerCreatorId = req.headers['x-creator-id']
@@ -131,7 +131,11 @@ app.post('/analytics/copilot', async (req: Request, res: Response) => {
   const creatorId =
     typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : bodyCreatorId
 
-  const { question, range_days } = req.body as { question?: string; range_days?: number }
+  const { question, range_days, timezone } = req.body as {
+    question?: string
+    range_days?: number
+    timezone?: string
+  }
 
   if (!creatorId) return res.status(422).json({ error: 'creator_id is required' })
   if (!question || question.trim().length < 3) {
@@ -142,14 +146,50 @@ app.post('/analytics/copilot', async (req: Request, res: Response) => {
   }
 
   try {
-    const result = await runCopilot({
+    const result = await startCopilot({
       creatorId,
+      authorization: req.headers.authorization ?? '',
       question: question.trim(),
       rangeDays: range_days,
+      timezone,
     })
     return res.status(200).json(result)
   } catch (err) {
     logger.error({ err }, 'copilot request failed')
+    return res
+      .status(503)
+      .json({ error: 'The analytics copilot is unavailable right now. Please try again.' })
+  }
+})
+
+// ─── POST /analytics/copilot/approve — resume an interrupted action ──────────
+
+app.post('/analytics/copilot/approve', async (req: Request, res: Response) => {
+  const headerCreatorId = req.headers['x-creator-id']
+  const bodyCreatorId = (req.body as { creator_id?: string }).creator_id
+  const creatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : bodyCreatorId
+
+  const { thread_id, approved } = req.body as { thread_id?: string; approved?: boolean }
+
+  if (!creatorId) return res.status(422).json({ error: 'creator_id is required' })
+  if (!thread_id || typeof approved !== 'boolean') {
+    return res.status(422).json({ error: 'thread_id and approved are required' })
+  }
+
+  try {
+    const result = await resumeCopilot({
+      threadId: thread_id,
+      creatorId,
+      authorization: req.headers.authorization ?? '',
+      approved,
+    })
+    return res.status(200).json(result)
+  } catch (err) {
+    if (err instanceof CopilotThreadNotFoundError) {
+      return res.status(404).json({ error: err.message })
+    }
+    logger.error({ err }, 'copilot approval failed')
     return res
       .status(503)
       .json({ error: 'The analytics copilot is unavailable right now. Please try again.' })

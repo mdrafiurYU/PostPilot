@@ -213,6 +213,7 @@ services:
       DATABASE_URL: postgres://postpilot:postpilot@postgres:5432/postpilot
       REDIS_URL: redis://redis:6379
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      API_GATEWAY_URL: http://api-gateway:3000
     depends_on:
       postgres:
         condition: service_healthy

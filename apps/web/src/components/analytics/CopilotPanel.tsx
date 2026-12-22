@@ -2,8 +2,13 @@
 
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Bot, Send, Sparkles } from 'lucide-react'
-import { askCopilot, type CopilotResponse } from '@/lib/api/copilot'
+import { AlertTriangle, Bot, Send, Sparkles } from 'lucide-react'
+import {
+  approveCopilot,
+  askCopilot,
+  type CopilotAction,
+  type CopilotResponse,
+} from '@/lib/api/copilot'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -24,24 +29,44 @@ const SUGGESTIONS = [
 export function CopilotPanel({ rangeDays }: { rangeDays: number }) {
   const [question, setQuestion] = useState('')
   const [messages, setMessages] = useState<Message[]>([])
+  const [pending, setPending] = useState<{ threadId: string; action: CopilotAction } | null>(null)
 
-  const mutation = useMutation({
-    mutationFn: (value: string) => askCopilot({ question: value, rangeDays }),
-    onSuccess: (data) => {
+  function handleResponse(data: CopilotResponse) {
+    if (data.status === 'completed') {
+      setPending(null)
       setMessages((current) => [
         ...current,
         { role: 'assistant', content: data.answer, toolCalls: data.toolCalls },
       ])
-    },
+    } else {
+      setPending({ threadId: data.threadId, action: data.pendingAction })
+    }
+  }
+
+  const askMutation = useMutation({
+    mutationFn: (value: string) =>
+      askCopilot({
+        question: value,
+        rangeDays,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }),
+    onSuccess: handleResponse,
+  })
+
+  const approveMutation = useMutation({
+    mutationFn: (approved: boolean) => approveCopilot({ threadId: pending!.threadId, approved }),
+    onSuccess: handleResponse,
   })
 
   function send(value: string) {
     const trimmed = value.trim()
-    if (!trimmed || mutation.isPending) return
+    if (!trimmed || askMutation.isPending || pending) return
     setMessages((current) => [...current, { role: 'user', content: trimmed }])
     setQuestion('')
-    mutation.mutate(trimmed)
+    askMutation.mutate(trimmed)
   }
+
+  const busy = askMutation.isPending || approveMutation.isPending
 
   return (
     <Card className="p-5">
@@ -58,7 +83,7 @@ export function CopilotPanel({ rangeDays }: { rangeDays: number }) {
       </div>
 
       <div className="mt-4 space-y-3">
-        {messages.length === 0 && (
+        {messages.length === 0 && !pending && (
           <div className="flex flex-wrap gap-2">
             {SUGGESTIONS.map((suggestion) => (
               <button
@@ -104,14 +129,49 @@ export function CopilotPanel({ rangeDays }: { rangeDays: number }) {
           </div>
         ))}
 
-        {mutation.isPending && (
+        {pending && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <div className="flex items-center gap-2 text-sm font-semibold text-amber-900">
+              <AlertTriangle className="h-4 w-4" />
+              Approval required
+            </div>
+            <p className="mt-1 text-sm text-amber-800">I can {pending.action.summary}.</p>
+            <p className="mt-1 text-xs text-amber-700">
+              This changes your account, so it needs your confirmation.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <Button
+                size="sm"
+                onClick={() => approveMutation.mutate(true)}
+                disabled={approveMutation.isPending}
+              >
+                {approveMutation.isPending ? 'Working…' : 'Approve'}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => approveMutation.mutate(false)}
+                disabled={approveMutation.isPending}
+              >
+                Decline
+              </Button>
+            </div>
+            {approveMutation.isError && (
+              <p role="alert" className="mt-2 text-xs text-red-600">
+                That action could not be completed. Try again or use the regular page.
+              </p>
+            )}
+          </div>
+        )}
+
+        {busy && (
           <div className="flex items-center gap-2 text-sm text-gray-500">
             <span className="h-2 w-2 animate-pulse rounded-full bg-indigo-500" />
             Thinking…
           </div>
         )}
 
-        {mutation.isError && (
+        {askMutation.isError && (
           <p
             role="alert"
             className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600"
@@ -131,14 +191,14 @@ export function CopilotPanel({ rangeDays }: { rangeDays: number }) {
         <Input
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Ask about your analytics…"
+          placeholder={pending ? 'Approve or decline the action first…' : 'Ask about your analytics…'}
           aria-label="Ask the analytics copilot"
-          disabled={mutation.isPending}
+          disabled={busy || !!pending}
         />
         <Button
           type="submit"
           size="icon"
-          disabled={!question.trim() || mutation.isPending}
+          disabled={!question.trim() || busy || !!pending}
           aria-label="Send question"
         >
           <Send className="h-4 w-4" />
