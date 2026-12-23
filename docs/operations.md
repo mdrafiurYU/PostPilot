@@ -71,6 +71,8 @@ gcloud secrets list --project postpilot-prod-1c3dc2
   `COPILOT_MAX_TOKENS` (default 1024 per model call).
 - Deterministic scenario evals live in `services/analytics-engine/evals/copilot.json`
   and run with `pnpm --filter @postpilot/analytics-engine test`.
+- Live tool-routing evals are opt-in and call the real model:
+  `OPENROUTER_API_KEY=... pnpm --filter @postpilot/analytics-engine eval:live`.
 
 ## Network posture
 

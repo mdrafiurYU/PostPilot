@@ -6,7 +6,8 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
-    "test": "vitest run"
+    "test": "vitest run",
+    "eval:live": "RUN_LIVE_EVALS=1 vitest run src/copilot.live-eval.test.ts"
   },
   "dependencies": {
     "@langchain/core": "^1.5.6",
