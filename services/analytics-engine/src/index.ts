@@ -13,6 +13,7 @@ import type { PostPublishedEvent } from '@postpilot/events'
 import { handlePostPublished } from './metricIngestion.js'
 import { generateDoMoreLikeThis } from './recommendations.js'
 import { CopilotThreadNotFoundError, resumeCopilot, startCopilot } from './copilot.js'
+import { getOrRefreshPerformanceMemory } from './performanceMemory.js'
 import { subscribe, startConsuming, disconnect } from './messageBus.js'
 import {
   getMetricsByPostId,
@@ -121,6 +122,25 @@ app.get('/analytics/channels/:channelId/recommendation', async (req: Request, re
     return res.status(404).json({ error: 'Not enough published posts to generate a recommendation' })
   }
   return res.status(200).json({ channel_id: channelId, recommendation })
+})
+
+// ─── GET /analytics/performance-memory ───────────────────────────────────────
+
+app.get('/analytics/performance-memory', async (req: Request, res: Response) => {
+  const headerCreatorId = req.headers['x-creator-id']
+  const queryCreatorId = (req.query as Record<string, string | undefined>).creator_id
+  const creatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : queryCreatorId
+
+  if (!creatorId) return res.status(422).json({ error: 'creator_id is required' })
+
+  try {
+    const profile = await getOrRefreshPerformanceMemory(creatorId)
+    return res.status(200).json(profile)
+  } catch (err) {
+    logger.error({ err }, 'performance memory request failed')
+    return res.status(503).json({ error: 'Performance memory is unavailable right now.' })
+  }
 })
 
 // ─── POST /analytics/copilot — analytics assistant ───────────────────────────

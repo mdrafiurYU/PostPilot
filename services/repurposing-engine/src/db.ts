@@ -69,6 +69,37 @@ export async function getBrandVoiceByCreator(
   }
 }
 
+export interface PerformanceMemoryContext {
+  best_platform: string | null
+  best_hour: number | null
+  best_day: number | null
+  avg_engagement_rate: number | null
+  top_hashtags: string[]
+  top_captions: string[]
+}
+
+export async function getPerformanceMemoryByCreator(
+  creatorId: string,
+): Promise<PerformanceMemoryContext | null> {
+  const result = await pool.query(
+    `SELECT best_platform, best_hour, best_day, avg_engagement_rate, top_hashtags, top_captions
+     FROM creator_performance_profiles WHERE creator_id = $1`,
+    [creatorId],
+  )
+  const row = result.rows[0]
+  if (!row) return null
+
+  return {
+    best_platform: (row.best_platform as string | null) ?? null,
+    best_hour: row.best_hour != null ? Number(row.best_hour) : null,
+    best_day: row.best_day != null ? Number(row.best_day) : null,
+    avg_engagement_rate:
+      row.avg_engagement_rate != null ? Number(row.avg_engagement_rate) : null,
+    top_hashtags: (row.top_hashtags as string[]) ?? [],
+    top_captions: (row.top_captions as string[]) ?? [],
+  }
+}
+
 export async function insertCaption(caption: Caption): Promise<Caption> {
   const result = await pool.query<Caption>(
     `INSERT INTO captions

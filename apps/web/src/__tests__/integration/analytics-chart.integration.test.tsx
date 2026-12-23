@@ -28,6 +28,20 @@ vi.mock('@/lib/api/analytics', () => ({
   getDashboard: vi.fn(),
 }))
 
+vi.mock('@/lib/api/performanceMemory', () => ({
+  performanceMemoryKeys: { detail: (creatorId: string) => ['performance-memory', creatorId] },
+  getPerformanceMemory: vi.fn(async () => ({
+    creator_id: 'creator-1',
+    total_posts: 0,
+    avg_engagement_rate: null,
+    best_platform: null,
+    best_hour: null,
+    best_day: null,
+    top_hashtags: [],
+    top_captions: [],
+  })),
+}))
+
 // Capture what the page passes to the chart instead of rendering recharts.
 vi.mock('@/components/analytics/MetricChart', () => ({
   default: ({

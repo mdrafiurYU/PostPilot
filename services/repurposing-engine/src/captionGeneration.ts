@@ -10,8 +10,10 @@ import type { Clip, Caption, Platform } from '@postpilot/types'
 import {
   getBrandVoiceByCreator,
   getCreatorIdByAssetId,
+  getPerformanceMemoryByCreator,
   insertCaption,
   type BrandVoiceContext,
+  type PerformanceMemoryContext,
 } from './db.js'
 
 // ─── Constants ────────────────────────────────────────────────────────────
@@ -85,6 +87,37 @@ export function buildBrandVoicePrompt(voice?: BrandVoiceContext | null): string 
   return lines.join('\n')
 }
 
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+export function buildPerformanceMemoryPrompt(
+  memory?: PerformanceMemoryContext | null,
+): string {
+  if (!memory) return ''
+
+  const lines: string[] = []
+  if (memory.best_platform) lines.push(`Best-performing platform: ${memory.best_platform}`)
+  if (memory.best_hour != null) {
+    lines.push(`Best posting hour: ${String(memory.best_hour).padStart(2, '0')}:00 UTC`)
+  }
+  if (memory.best_day != null) lines.push(`Best posting day: ${WEEKDAYS[memory.best_day]}`)
+  if (memory.avg_engagement_rate != null) {
+    lines.push(`Average engagement rate: ${(memory.avg_engagement_rate * 100).toFixed(1)}%`)
+  }
+  if (memory.top_hashtags.length > 0) {
+    lines.push(`Hashtags that worked: ${memory.top_hashtags.map((tag) => `#${tag}`).join(' ')}`)
+  }
+  if (memory.top_captions.length > 0) {
+    lines.push(
+      `Winning captions:\n${memory.top_captions
+        .slice(0, 3)
+        .map((caption) => `- ${caption}`)
+        .join('\n')}`,
+    )
+  }
+
+  return lines.length ? `Performance memory (what worked for this creator):\n${lines.join('\n')}` : ''
+}
+
 /**
  * Calls the OpenRouter chat completions API to generate a platform-appropriate caption for a clip.
  * Returns a stub caption when OPENROUTER_API_KEY is not set.
@@ -94,7 +127,8 @@ export async function generateCaption(
   platform: Platform,
   hashtags: string[],
   transcriptionText: string,
-  brandVoice?: BrandVoiceContext | null
+  brandVoice?: BrandVoiceContext | null,
+  performanceMemory?: PerformanceMemoryContext | null
 ): Promise<string> {
   const apiKey = process.env.OPENROUTER_API_KEY
 
@@ -113,6 +147,7 @@ export async function generateCaption(
       : 'Do not add hashtags.'
 
   const voiceGuidance = buildBrandVoicePrompt(brandVoice)
+  const performanceGuidance = buildPerformanceMemoryPrompt(performanceMemory)
 
   const prompt = `You are a social media copywriter. Write a ${platform} caption for a video clip.
 
@@ -121,6 +156,7 @@ Character limit: ${charLimit} characters (STRICT — do not exceed)
 Clip duration: ${clip.duration_seconds} seconds
 Transcription excerpt: "${transcriptionText.slice(0, 500)}"
 ${voiceGuidance ? `\n${voiceGuidance}\n` : ''}
+${performanceGuidance ? `\n${performanceGuidance}\n` : ''}
 ${hashtagHint}
 
 Write only the caption text. No explanations, no quotes around the output.`
@@ -153,9 +189,17 @@ export async function generateCaptionsForClip(
   const captions: Caption[] = []
   const creatorId = await getCreatorIdByAssetId(clip.asset_id)
   const brandVoice = creatorId ? await getBrandVoiceByCreator(creatorId) : null
+  const performanceMemory = creatorId ? await getPerformanceMemoryByCreator(creatorId) : null
 
   for (const platform of PLATFORMS) {
-    const text = await generateCaption(clip, platform, hashtags, transcriptionText, brandVoice)
+    const text = await generateCaption(
+      clip,
+      platform,
+      hashtags,
+      transcriptionText,
+      brandVoice,
+      performanceMemory,
+    )
 
     const caption: Caption = {
       id: randomUUID(),

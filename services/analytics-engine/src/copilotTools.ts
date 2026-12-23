@@ -13,6 +13,7 @@ import {
 } from './db.js'
 import type { PostMetrics } from '@postpilot/types'
 import type { ToolDefinition } from '@postpilot/ai'
+import { getPerformanceMemory } from './performanceMemory.js'
 
 const VALID_RANGES = [7, 30, 90]
 const DEFAULT_RANGE_DAYS = 30
@@ -190,6 +191,13 @@ export const READ_TOOLS: Record<string, ToolDefinition> = {
       'List the creator’s connected channels with platform, username, status and token expiry.',
     parameters: { type: 'object', properties: {} },
   },
+
+  get_performance_memory: {
+    name: 'get_performance_memory',
+    description:
+      'Get the creator’s learned performance profile: best platform, best hour/day, average engagement, top hashtags and winning captions.',
+    parameters: { type: 'object', properties: {} },
+  },
 }
 
 export const executeReadTool: ReadToolExecutor = async (name, args, creatorId) => {
@@ -258,6 +266,11 @@ export const executeReadTool: ReadToolExecutor = async (name, args, creatorId) =
         status: channel.status,
         token_expires_at: channel.token_expires_at ?? null,
       }))
+    }
+
+    case 'get_performance_memory': {
+      const profile = await getPerformanceMemory(creatorId)
+      return profile ?? { error: 'No performance history has been recorded yet.' }
     }
 
     default:

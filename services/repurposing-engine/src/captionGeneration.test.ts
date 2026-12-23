@@ -6,6 +6,7 @@ import {
   enforceCharLimit,
   buildCaptionWithHashtags,
   buildBrandVoicePrompt,
+  buildPerformanceMemoryPrompt,
   generateCaptionsForClip,
 } from './captionGeneration.js'
 
@@ -18,6 +19,7 @@ vi.mock('./db.js', () => ({
   updateClipSubtitlesKey: vi.fn(),
   getCreatorIdByAssetId: vi.fn(async () => null),
   getBrandVoiceByCreator: vi.fn(async () => null),
+  getPerformanceMemoryByCreator: vi.fn(async () => null),
 }))
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -57,6 +59,31 @@ describe('buildBrandVoicePrompt', () => {
     expect(prompt).toContain('Short and punchy.')
     expect(prompt).toContain('synergy')
     expect(prompt).toContain('Big news!')
+  })
+})
+
+// ─── buildPerformanceMemoryPrompt ─────────────────────────────────────────
+
+describe('buildPerformanceMemoryPrompt', () => {
+  it('returns an empty string without memory', () => {
+    expect(buildPerformanceMemoryPrompt(null)).toBe('')
+  })
+
+  it('includes platform, timing, hashtags and winning captions', () => {
+    const prompt = buildPerformanceMemoryPrompt({
+      best_platform: 'tiktok',
+      best_hour: 14,
+      best_day: 2,
+      avg_engagement_rate: 0.08,
+      top_hashtags: ['creator'],
+      top_captions: ['Big win!'],
+    })
+
+    expect(prompt).toContain('tiktok')
+    expect(prompt).toContain('14:00')
+    expect(prompt).toContain('Tuesday')
+    expect(prompt).toContain('#creator')
+    expect(prompt).toContain('Big win!')
   })
 })
 

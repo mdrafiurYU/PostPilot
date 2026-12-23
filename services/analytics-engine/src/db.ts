@@ -264,6 +264,109 @@ export async function getInsightByPostId(postId: string): Promise<Insight | null
   }
 }
 
+// ─── Performance memory ─────────────────────────────────────────────────────
+
+export interface PerformanceRow {
+  post_id: string
+  occurred_at: Date | null
+  platform: Platform | null
+  views: number | null
+  engagement_rate: number | null
+  caption_text: string | null
+  hashtags: string[] | null
+}
+
+export interface PerformanceProfile {
+  creator_id: string
+  total_posts: number
+  avg_engagement_rate: number | null
+  best_platform: string | null
+  best_hour: number | null
+  best_day: number | null
+  top_hashtags: string[]
+  top_captions: string[]
+  updated_at?: Date
+}
+
+export async function getPerformanceRows(creatorId: string): Promise<PerformanceRow[]> {
+  const result = await pool.query(
+    `SELECT p.id AS post_id,
+            COALESCE(p.published_at, p.scheduled_at) AS occurred_at,
+            pm.platform,
+            pm.views,
+            pm.engagement_rate,
+            c.text AS caption_text,
+            c.hashtags
+     FROM posts p
+     LEFT JOIN post_metrics pm ON pm.post_id = p.id
+     LEFT JOIN captions c ON c.id = p.caption_id
+     WHERE p.creator_id = $1
+     ORDER BY COALESCE(p.published_at, p.scheduled_at) DESC`,
+    [creatorId],
+  )
+
+  return result.rows.map((row) => ({
+    post_id: row.post_id as string,
+    occurred_at: (row.occurred_at as Date | null) ?? null,
+    platform: (row.platform as Platform | null) ?? null,
+    views: row.views != null ? Number(row.views) : null,
+    engagement_rate: row.engagement_rate != null ? Number(row.engagement_rate) : null,
+    caption_text: (row.caption_text as string | null) ?? null,
+    hashtags: (row.hashtags as string[] | null) ?? null,
+  }))
+}
+
+export async function getPerformanceProfile(
+  creatorId: string,
+): Promise<PerformanceProfile | null> {
+  const result = await pool.query(
+    'SELECT * FROM creator_performance_profiles WHERE creator_id = $1',
+    [creatorId],
+  )
+  const row = result.rows[0]
+  if (!row) return null
+
+  return {
+    creator_id: row.creator_id as string,
+    total_posts: Number(row.total_posts),
+    avg_engagement_rate:
+      row.avg_engagement_rate != null ? Number(row.avg_engagement_rate) : null,
+    best_platform: (row.best_platform as string | null) ?? null,
+    best_hour: row.best_hour != null ? Number(row.best_hour) : null,
+    best_day: row.best_day != null ? Number(row.best_day) : null,
+    top_hashtags: (row.top_hashtags as string[]) ?? [],
+    top_captions: (row.top_captions as string[]) ?? [],
+    updated_at: row.updated_at as Date,
+  }
+}
+
+export async function upsertPerformanceProfile(profile: PerformanceProfile): Promise<void> {
+  await pool.query(
+    `INSERT INTO creator_performance_profiles
+       (creator_id, total_posts, avg_engagement_rate, best_platform, best_hour, best_day, top_hashtags, top_captions, updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now())
+     ON CONFLICT (creator_id) DO UPDATE SET
+       total_posts = EXCLUDED.total_posts,
+       avg_engagement_rate = EXCLUDED.avg_engagement_rate,
+       best_platform = EXCLUDED.best_platform,
+       best_hour = EXCLUDED.best_hour,
+       best_day = EXCLUDED.best_day,
+       top_hashtags = EXCLUDED.top_hashtags,
+       top_captions = EXCLUDED.top_captions,
+       updated_at = now()`,
+    [
+      profile.creator_id,
+      profile.total_posts,
+      profile.avg_engagement_rate,
+      profile.best_platform,
+      profile.best_hour,
+      profile.best_day,
+      profile.top_hashtags,
+      profile.top_captions,
+    ],
+  )
+}
+
 // ─── Health / shutdown helpers ──────────────────────────────────────────────
 
 /** Readiness probe: verifies the database connection works. */
