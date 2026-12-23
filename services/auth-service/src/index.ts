@@ -42,6 +42,7 @@ import {
   createWorkspace,
   getWorkspacesForUser,
   getWorkspaceMembers,
+  getWorkspaceMembership,
   isWorkspaceMember,
   createWorkspaceInvite,
   getWorkspaceInviteByToken,
@@ -698,14 +699,24 @@ function requireCreatorHeader(req: Request, res: Response): string | null {
   return header
 }
 
+/** The signed-in user, independent of the active workspace scope. */
+function requireUserIdHeader(req: Request, res: Response): string | null {
+  const header = req.headers['x-user-id'] ?? req.headers['x-creator-id']
+  if (typeof header !== 'string' || !header) {
+    res.status(401).json({ error: 'Missing user identity' })
+    return null
+  }
+  return header
+}
+
 app.get('/workspaces', async (req: Request, res: Response) => {
-  const creatorId = requireCreatorHeader(req, res)
+  const creatorId = requireUserIdHeader(req, res)
   if (!creatorId) return
   return res.status(200).json(await getWorkspacesForUser(creatorId))
 })
 
 app.post('/workspaces', async (req: Request, res: Response) => {
-  const creatorId = requireCreatorHeader(req, res)
+  const creatorId = requireUserIdHeader(req, res)
   if (!creatorId) return
 
   const { name } = req.body as { name?: unknown }
@@ -718,7 +729,7 @@ app.post('/workspaces', async (req: Request, res: Response) => {
 })
 
 app.get('/workspaces/:id/members', async (req: Request, res: Response) => {
-  const creatorId = requireCreatorHeader(req, res)
+  const creatorId = requireUserIdHeader(req, res)
   if (!creatorId) return
   if (!(await isWorkspaceMember(req.params.id, creatorId))) {
     return res.status(403).json({ error: 'Forbidden' })
@@ -726,10 +737,21 @@ app.get('/workspaces/:id/members', async (req: Request, res: Response) => {
   return res.status(200).json(await getWorkspaceMembers(req.params.id))
 })
 
+// Internal endpoint used by the web app when switching the active workspace.
+app.get('/workspaces/:id/membership', async (req: Request, res: Response) => {
+  const creatorId = typeof req.query.creator_id === 'string' ? req.query.creator_id : ''
+  if (!creatorId) return res.status(422).json({ error: 'creator_id is required' })
+
+  const membership = await getWorkspaceMembership(req.params.id, creatorId)
+  if (!membership) return res.status(404).json({ error: 'Not a workspace member' })
+  return res.status(200).json(membership)
+})
+
 app.post('/workspaces/:id/invites', async (req: Request, res: Response) => {
-  const creatorId = requireCreatorHeader(req, res)
+  const creatorId = requireUserIdHeader(req, res)
   if (!creatorId) return
-  if (!(await isWorkspaceMember(req.params.id, creatorId))) {
+  const membership = await getWorkspaceMembership(req.params.id, creatorId)
+  if (!membership || !['owner', 'admin'].includes(membership.role)) {
     return res.status(403).json({ error: 'Forbidden' })
   }
 
@@ -764,7 +786,7 @@ app.get('/workspaces/invites/:token', async (req: Request, res: Response) => {
 })
 
 app.post('/workspaces/invites/:token/accept', async (req: Request, res: Response) => {
-  const creatorId = requireCreatorHeader(req, res)
+  const creatorId = requireUserIdHeader(req, res)
   if (!creatorId) return
 
   const workspaceId = await acceptWorkspaceInvite(req.params.token, creatorId)

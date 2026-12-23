@@ -26,6 +26,7 @@ import type { LucideIcon } from 'lucide-react'
 import { signOut, useSession } from 'next-auth/react'
 import ReauthBanner from '@/components/notifications/ReauthBanner'
 import NotificationCenter from '@/components/notifications/NotificationCenter'
+import { WorkspaceSwitcher } from '@/components/workspace/WorkspaceSwitcher'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -177,6 +178,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </Link>
         </div>
         <div className="flex-1 overflow-y-auto p-3">
+          <div className="mb-4">
+            <WorkspaceSwitcher />
+          </div>
           <NavLinks pathname={pathname} />
         </div>
       </aside>
@@ -261,6 +265,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex-1 overflow-y-auto p-3">
+            <div className="mb-4">
+              <WorkspaceSwitcher />
+            </div>
             <NavLinks pathname={pathname} onNavigate={() => setDrawerOpen(false)} />
           </div>
 

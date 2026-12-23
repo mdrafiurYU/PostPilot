@@ -152,6 +152,25 @@ describe('API Gateway — CORS', () => {
   })
 })
 
+describe('API Gateway — workspace roles', () => {
+  it('blocks viewers from mutating workspace content', async () => {
+    const token = makeToken({ sub: 'user-1', creator_id: 'creator-1', workspace_role: 'viewer' })
+    const res = await request(app)
+      .post('/assets')
+      .set('Authorization', `Bearer ${token}`)
+      .send({})
+
+    expect(res.status).toBe(403)
+  })
+
+  it('lets viewers read', async () => {
+    const token = makeToken({ sub: 'user-1', creator_id: 'creator-1', workspace_role: 'viewer' })
+    const res = await request(app).get('/assets').set('Authorization', `Bearer ${token}`)
+
+    expect(res.status).toBe(200)
+  })
+})
+
 describe('API Gateway — security headers', () => {
   it('sets hardening headers on responses', async () => {
     const res = await request(app).get('/health')

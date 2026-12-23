@@ -522,6 +522,35 @@ export async function isWorkspaceMember(
   return result.rows.length > 0
 }
 
+export interface WorkspaceMembership {
+  workspace_id: string
+  name: string
+  owner_id: string
+  role: string
+}
+
+export async function getWorkspaceMembership(
+  workspaceId: string,
+  userId: string,
+): Promise<WorkspaceMembership | null> {
+  const result = await pool.query(
+    `SELECT w.id AS workspace_id, w.name, w.owner_id, wm.role
+     FROM workspaces w
+     JOIN workspace_members wm ON wm.workspace_id = w.id
+     WHERE w.id = $1 AND wm.user_id = $2`,
+    [workspaceId, userId],
+  )
+  const row = result.rows[0]
+  if (!row) return null
+
+  return {
+    workspace_id: row.workspace_id as string,
+    name: row.name as string,
+    owner_id: row.owner_id as string,
+    role: row.role as string,
+  }
+}
+
 export async function createWorkspaceInvite(input: {
   workspaceId: string
   email: string

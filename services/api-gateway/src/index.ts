@@ -129,10 +129,22 @@ function requireAuth(req: Request, res: Response, next: NextFunction): void {
     // Forward the authenticated identity to downstream services. Overwrite any
     // client-supplied value so it cannot be spoofed through the gateway.
     req.headers['x-creator-id'] = payload.creator_id
+    // The signed-in user, which can differ from the active workspace owner.
+    if (payload.sub) req.headers['x-user-id'] = payload.sub
     next()
   } catch {
     res.status(401).json({ error: 'Invalid or expired JWT' })
   }
+}
+
+// Workspace viewers get read-only access to the active workspace.
+function requireWriteAccess(req: Request, res: Response, next: NextFunction): void {
+  const role = (req.creator as { workspace_role?: string } | undefined)?.workspace_role
+  if (role === 'viewer' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    res.status(403).json({ error: 'Viewers cannot modify workspace content' })
+    return
+  }
+  next()
 }
 
 // ─── Rate limiting (per creator account) ──────────────────────────────────
@@ -250,6 +262,7 @@ app.get('/health', (_req: Request, res: Response) => {
 
 // ─── Protected routes ──────────────────────────────────────────────────────
 app.use(requireAuth)
+app.use(requireWriteAccess)
 app.use(creatorRateLimit)
 
 app.use('/assets', proxy(SERVICES.asset, '/assets'))
