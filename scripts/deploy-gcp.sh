@@ -213,13 +213,14 @@ deploy_service() {
 
   case "${SERVICE_NAME}" in
     api-gateway)
-      local ASSET_URL AUTH_URL PUBLISHING_URL TARGETING_URL ANALYTICS_URL NOTIFICATION_URL WEB_URL CORS_ORIGINS
+      local ASSET_URL AUTH_URL PUBLISHING_URL TARGETING_URL ANALYTICS_URL NOTIFICATION_URL REPURPOSING_URL WEB_URL CORS_ORIGINS
       ASSET_URL=$(get_service_url asset-service)
       AUTH_URL=$(get_service_url auth-service)
       PUBLISHING_URL=$(get_service_url publishing-service)
       TARGETING_URL=$(get_service_url targeting-engine)
       ANALYTICS_URL=$(get_service_url analytics-engine)
       NOTIFICATION_URL=$(get_service_url notification-service)
+      REPURPOSING_URL=$(get_service_url repurposing-engine)
       WEB_URL=$(get_service_url web)
 
       # Prefer an explicitly configured origin (e.g. the stable
@@ -235,6 +236,7 @@ deploy_service() {
         "TARGETING_SERVICE_URL=${TARGETING_URL}"
         "ANALYTICS_SERVICE_URL=${ANALYTICS_URL}"
         "NOTIFICATION_SERVICE_URL=${NOTIFICATION_URL}"
+        "REPURPOSING_ENGINE_URL=${REPURPOSING_URL}"
       )
       ;;
 

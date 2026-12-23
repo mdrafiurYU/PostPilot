@@ -22,6 +22,7 @@ import {
   canExtractClips,
 } from './sceneDetection.js'
 import { generateCaptionsForClip } from './captionGeneration.js'
+import { fetchSourceText, generateSourceDrafts } from './sourceImport.js'
 
 const MIN_DURATION_FOR_CLIPS = 60 // seconds — only extract clips from videos longer than this
 const MIN_CLIPS = 3
@@ -194,6 +195,48 @@ async function handleAssetAdapted(event: AssetAdaptedEvent): Promise<void> {
 
 // ─── Cloud Run HTTP Health Server ───────────────────────────────────────────
 const app: Express = express()
+app.use(express.json({ limit: '1mb' }))
+
+// ─── Universal input: URL or pasted text → platform drafts ────────────────
+app.post('/sources/generate', async (req: Request, res: Response) => {
+  const headerCreatorId = req.headers['x-creator-id']
+  const { input_type, value, creator_id } = req.body as {
+    input_type?: string
+    value?: string
+    creator_id?: string
+  }
+  const creatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : creator_id
+
+  if (!creatorId) return res.status(422).json({ error: 'creator_id is required' })
+  if (typeof value !== 'string' || value.trim().length < 20) {
+    return res.status(422).json({ error: 'value must be at least 20 characters' })
+  }
+  if (input_type !== 'url' && input_type !== 'text') {
+    return res.status(422).json({ error: 'input_type must be url or text' })
+  }
+
+  try {
+    let title = ''
+    let text = value.trim()
+
+    if (input_type === 'url') {
+      const source = await fetchSourceText(text)
+      title = source.title
+      text = source.text
+      if (text.length < 50) {
+        return res.status(422).json({ error: 'Could not extract enough text from that URL' })
+      }
+    }
+
+    const result = await generateSourceDrafts({ title, text, creatorId })
+    return res.status(200).json(result)
+  } catch (err) {
+    logger.error({ err }, 'source import failed')
+    const message = err instanceof Error ? err.message : 'Source import failed'
+    return res.status(502).json({ error: message })
+  }
+})
 
 // ─── Readiness check ─────────────────────────────────────────────────────
 // Verifies the service can reach its database (Cloud Run readiness probe).

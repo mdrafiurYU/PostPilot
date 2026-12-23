@@ -4,9 +4,10 @@ import { useState } from 'react'
 import { PostComposer } from '@/components/composer/PostComposer'
 import { BatchComposer } from '@/components/composer/BatchComposer'
 import { AutopilotComposer } from '@/components/composer/AutopilotComposer'
+import { SourceImporter } from '@/components/composer/SourceImporter'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
-type Mode = 'single' | 'batch' | 'autopilot'
+type Mode = 'single' | 'batch' | 'import' | 'autopilot'
 
 export default function ComposePage() {
   const [mode, setMode] = useState<Mode>('single')
@@ -19,6 +20,7 @@ export default function ComposePage() {
         <TabsList className="mb-6">
           <TabsTrigger value="single">Single post</TabsTrigger>
           <TabsTrigger value="batch">Batch</TabsTrigger>
+          <TabsTrigger value="import">Import</TabsTrigger>
           <TabsTrigger value="autopilot">Autopilot</TabsTrigger>
         </TabsList>
 
@@ -27,6 +29,9 @@ export default function ComposePage() {
         </TabsContent>
         <TabsContent value="batch">
           <BatchComposer />
+        </TabsContent>
+        <TabsContent value="import">
+          <SourceImporter />
         </TabsContent>
         <TabsContent value="autopilot">
           <AutopilotComposer />

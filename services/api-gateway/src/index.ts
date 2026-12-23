@@ -76,6 +76,7 @@ const SERVICES = {
   analytics: process.env.ANALYTICS_SERVICE_URL ?? 'http://localhost:3007',
   targeting: process.env.TARGETING_SERVICE_URL ?? 'http://localhost:3006',
   notification: process.env.NOTIFICATION_SERVICE_URL ?? 'http://localhost:3008',
+  repurposing: process.env.REPURPOSING_ENGINE_URL ?? 'http://localhost:8080',
 }
 
 // Private services require an ID token; warm the cache at startup.
@@ -261,6 +262,7 @@ app.use('/posts', proxy(SERVICES.publishing, '/posts'))
 app.use('/batches', proxy(SERVICES.publishing, '/batches'))
 app.use('/analytics/copilot', copilotRateLimit)
 app.use('/analytics', proxy(SERVICES.analytics, '/analytics'))
+app.use('/sources', proxy(SERVICES.repurposing, '/sources'))
 app.use('/targeting', proxy(SERVICES.targeting, '/targeting'))
 app.use('/notifications', proxy(SERVICES.notification, '/notifications'))
 

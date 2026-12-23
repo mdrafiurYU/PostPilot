@@ -79,6 +79,7 @@ services:
       TARGETING_SERVICE_URL: http://targeting-engine:3006
       ANALYTICS_SERVICE_URL: http://analytics-engine:3007
       NOTIFICATION_SERVICE_URL: http://notification-service:3008
+      REPURPOSING_ENGINE_URL: http://repurposing-engine:8080
     depends_on:
       postgres:
         condition: service_healthy
