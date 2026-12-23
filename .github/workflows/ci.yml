@@ -31,6 +31,11 @@ jobs:
       - name: Build all packages and services
         run: pnpm -r run build
 
+      - name: Check OpenAPI spec is current
+        run: |
+          pnpm generate:openapi
+          git diff --exit-code docs/openapi.json
+
       - name: Lint
         run: pnpm lint
 

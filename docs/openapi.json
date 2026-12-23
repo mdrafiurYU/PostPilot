@@ -1,0 +1,2633 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "PostPilot API",
+    "version": "0.0.1",
+    "description": "Public API surface of the PostPilot gateway. Generated from @postpilot/contracts."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:3000",
+      "description": "Local API gateway"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Auth"
+    },
+    {
+      "name": "Assets"
+    },
+    {
+      "name": "Posts"
+    },
+    {
+      "name": "Channels"
+    },
+    {
+      "name": "Notifications"
+    },
+    {
+      "name": "Analytics"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "Platform": {
+        "type": "string",
+        "enum": [
+          "tiktok",
+          "instagram",
+          "youtube",
+          "linkedin",
+          "facebook"
+        ]
+      },
+      "PostStatus": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "scheduled",
+          "publishing",
+          "published",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "AssetStatus": {
+        "type": "string",
+        "enum": [
+          "uploading",
+          "uploaded",
+          "compressing",
+          "compressed",
+          "adapting",
+          "adapted",
+          "repurposing",
+          "ready",
+          "failed"
+        ]
+      },
+      "AssetMediaType": {
+        "type": "string",
+        "enum": [
+          "video",
+          "image"
+        ]
+      },
+      "AssetFormat": {
+        "type": "string",
+        "enum": [
+          "mp4",
+          "mov",
+          "webm",
+          "jpeg",
+          "png",
+          "gif"
+        ]
+      },
+      "MessageResponse": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "SignupRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 6
+          },
+          "name": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "LoginRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "minLength": 1
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "UserProfile": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "avatar_url": {
+            "nullable": true,
+            "type": "string"
+          },
+          "email_verified": {
+            "type": "boolean"
+          },
+          "email_verified_at": {
+            "nullable": true,
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "name",
+          "email_verified",
+          "created_at",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "AuthResponse": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              },
+              "name": {
+                "nullable": true,
+                "type": "string"
+              },
+              "avatar_url": {
+                "nullable": true,
+                "type": "string"
+              },
+              "email_verified": {
+                "type": "boolean"
+              },
+              "email_verified_at": {
+                "nullable": true,
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                ]
+              },
+              "created_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                ]
+              },
+              "updated_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "name",
+              "email_verified",
+              "created_at",
+              "updated_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "user"
+        ],
+        "additionalProperties": false
+      },
+      "PasswordResetRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "additionalProperties": false
+      },
+      "PasswordResetConfirm": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 1
+          },
+          "new_password": {
+            "type": "string",
+            "minLength": 6
+          }
+        },
+        "required": [
+          "token",
+          "new_password"
+        ],
+        "additionalProperties": false
+      },
+      "ChangePasswordRequest": {
+        "type": "object",
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "minLength": 1
+          },
+          "new_password": {
+            "type": "string",
+            "minLength": 6
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "additionalProperties": false
+      },
+      "EmailChangeRequest": {
+        "type": "object",
+        "properties": {
+          "new_email": {
+            "type": "string",
+            "format": "email",
+            "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          },
+          "current_password": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "new_email",
+          "current_password"
+        ],
+        "additionalProperties": false
+      },
+      "VerifyEmailResponse": {
+        "type": "object",
+        "properties": {
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "verified"
+        ],
+        "additionalProperties": false
+      },
+      "Asset": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "creator_id": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "video",
+              "image"
+            ]
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "mp4",
+              "mov",
+              "webm",
+              "jpeg",
+              "png",
+              "gif"
+            ]
+          },
+          "file_size_bytes": {
+            "type": "number"
+          },
+          "duration_seconds": {
+            "nullable": true,
+            "type": "number"
+          },
+          "s3_key": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "uploaded",
+              "compressing",
+              "compressed",
+              "adapting",
+              "adapted",
+              "repurposing",
+              "ready",
+              "failed"
+            ]
+          },
+          "failure_reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "creator_id",
+          "filename",
+          "media_type",
+          "format",
+          "file_size_bytes",
+          "s3_key",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "CreateAssetRequest": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file_size_bytes": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true
+          },
+          "creator_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "filename",
+          "file_size_bytes",
+          "creator_id"
+        ],
+        "additionalProperties": false
+      },
+      "CreateAssetResponse": {
+        "type": "object",
+        "properties": {
+          "asset": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "creator_id": {
+                "type": "string"
+              },
+              "filename": {
+                "type": "string"
+              },
+              "media_type": {
+                "type": "string",
+                "enum": [
+                  "video",
+                  "image"
+                ]
+              },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "mp4",
+                  "mov",
+                  "webm",
+                  "jpeg",
+                  "png",
+                  "gif"
+                ]
+              },
+              "file_size_bytes": {
+                "type": "number"
+              },
+              "duration_seconds": {
+                "nullable": true,
+                "type": "number"
+              },
+              "s3_key": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "uploading",
+                  "uploaded",
+                  "compressing",
+                  "compressed",
+                  "adapting",
+                  "adapted",
+                  "repurposing",
+                  "ready",
+                  "failed"
+                ]
+              },
+              "failure_reason": {
+                "nullable": true,
+                "type": "string"
+              },
+              "created_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                ]
+              },
+              "updated_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "creator_id",
+              "filename",
+              "media_type",
+              "format",
+              "file_size_bytes",
+              "s3_key",
+              "status",
+              "created_at",
+              "updated_at"
+            ],
+            "additionalProperties": false
+          },
+          "uploadUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset",
+          "uploadUrl"
+        ],
+        "additionalProperties": false
+      },
+      "AssetPage": {
+        "type": "object",
+        "properties": {
+          "assets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "creator_id": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "media_type": {
+                  "type": "string",
+                  "enum": [
+                    "video",
+                    "image"
+                  ]
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "mp4",
+                    "mov",
+                    "webm",
+                    "jpeg",
+                    "png",
+                    "gif"
+                  ]
+                },
+                "file_size_bytes": {
+                  "type": "number"
+                },
+                "duration_seconds": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "s3_key": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "uploading",
+                    "uploaded",
+                    "compressing",
+                    "compressed",
+                    "adapting",
+                    "adapted",
+                    "repurposing",
+                    "ready",
+                    "failed"
+                  ]
+                },
+                "failure_reason": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "created_at": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  ]
+                },
+                "updated_at": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "creator_id",
+                "filename",
+                "media_type",
+                "format",
+                "file_size_bytes",
+                "s3_key",
+                "status",
+                "created_at",
+                "updated_at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "offset": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "assets",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "additionalProperties": false
+      },
+      "Channel": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "creator_id": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "tiktok",
+              "instagram",
+              "youtube",
+              "linkedin",
+              "facebook"
+            ]
+          },
+          "platform_user_id": {
+            "type": "string"
+          },
+          "platform_username": {
+            "type": "string"
+          },
+          "token_vault_key": {
+            "type": "string"
+          },
+          "token_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "token_expired",
+              "disconnected"
+            ]
+          },
+          "post_count": {
+            "type": "number"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "creator_id",
+          "platform",
+          "platform_user_id",
+          "platform_username",
+          "token_vault_key",
+          "token_expires_at",
+          "status",
+          "post_count",
+          "created_at",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "Post": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "creator_id": {
+            "type": "string"
+          },
+          "channel_id": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "creator_id": {
+                "type": "string"
+              },
+              "platform": {
+                "type": "string",
+                "enum": [
+                  "tiktok",
+                  "instagram",
+                  "youtube",
+                  "linkedin",
+                  "facebook"
+                ]
+              },
+              "platform_user_id": {
+                "type": "string"
+              },
+              "platform_username": {
+                "type": "string"
+              },
+              "token_vault_key": {
+                "type": "string"
+              },
+              "token_expires_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "token_expired",
+                  "disconnected"
+                ]
+              },
+              "post_count": {
+                "type": "number"
+              },
+              "created_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                ]
+              },
+              "updated_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "creator_id",
+              "platform",
+              "platform_user_id",
+              "platform_username",
+              "token_vault_key",
+              "token_expires_at",
+              "status",
+              "post_count",
+              "created_at",
+              "updated_at"
+            ],
+            "additionalProperties": false
+          },
+          "asset_id": {
+            "nullable": true,
+            "type": "string"
+          },
+          "clip_id": {
+            "nullable": true,
+            "type": "string"
+          },
+          "caption_id": {
+            "nullable": true,
+            "type": "string"
+          },
+          "batch_id": {
+            "nullable": true,
+            "type": "string"
+          },
+          "scheduled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "published_at": {
+            "nullable": true,
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "platform_post_id": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "scheduled",
+              "publishing",
+              "published",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "retry_count": {
+            "type": "number"
+          },
+          "next_retry_at": {
+            "nullable": true,
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "last_error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "creator_id",
+          "channel_id",
+          "scheduled_at",
+          "status",
+          "retry_count",
+          "created_at",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "PostList": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "creator_id": {
+              "type": "string"
+            },
+            "channel_id": {
+              "type": "string"
+            },
+            "channel": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "creator_id": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "tiktok",
+                    "instagram",
+                    "youtube",
+                    "linkedin",
+                    "facebook"
+                  ]
+                },
+                "platform_user_id": {
+                  "type": "string"
+                },
+                "platform_username": {
+                  "type": "string"
+                },
+                "token_vault_key": {
+                  "type": "string"
+                },
+                "token_expires_at": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "active",
+                    "token_expired",
+                    "disconnected"
+                  ]
+                },
+                "post_count": {
+                  "type": "number"
+                },
+                "created_at": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  ]
+                },
+                "updated_at": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "creator_id",
+                "platform",
+                "platform_user_id",
+                "platform_username",
+                "token_vault_key",
+                "token_expires_at",
+                "status",
+                "post_count",
+                "created_at",
+                "updated_at"
+              ],
+              "additionalProperties": false
+            },
+            "asset_id": {
+              "nullable": true,
+              "type": "string"
+            },
+            "clip_id": {
+              "nullable": true,
+              "type": "string"
+            },
+            "caption_id": {
+              "nullable": true,
+              "type": "string"
+            },
+            "batch_id": {
+              "nullable": true,
+              "type": "string"
+            },
+            "scheduled_at": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              ]
+            },
+            "published_at": {
+              "nullable": true,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              ]
+            },
+            "platform_post_id": {
+              "nullable": true,
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "scheduled",
+                "publishing",
+                "published",
+                "failed",
+                "cancelled"
+              ]
+            },
+            "retry_count": {
+              "type": "number"
+            },
+            "next_retry_at": {
+              "nullable": true,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              ]
+            },
+            "last_error": {
+              "nullable": true,
+              "type": "string"
+            },
+            "created_at": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              ]
+            },
+            "updated_at": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "creator_id",
+            "channel_id",
+            "scheduled_at",
+            "status",
+            "retry_count",
+            "created_at",
+            "updated_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "CreatePostRequest": {
+        "type": "object",
+        "properties": {
+          "creator_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "channel_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scheduled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "asset_id": {
+            "type": "string"
+          },
+          "clip_id": {
+            "type": "string"
+          },
+          "caption_id": {
+            "type": "string"
+          },
+          "caption": {
+            "type": "string"
+          },
+          "batch_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel_id",
+          "scheduled_at"
+        ],
+        "additionalProperties": false
+      },
+      "NotificationChannel": {
+        "type": "string",
+        "enum": [
+          "in_app",
+          "push",
+          "email"
+        ]
+      },
+      "ServiceNotification": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "creator_id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "in_app",
+              "push",
+              "email"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "metadata": {
+            "nullable": true,
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "creator_id",
+          "type",
+          "channel",
+          "title",
+          "body",
+          "read",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "ServiceNotificationList": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "creator_id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "channel": {
+              "type": "string",
+              "enum": [
+                "in_app",
+                "push",
+                "email"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "metadata": {
+              "nullable": true,
+              "type": "object",
+              "additionalProperties": {}
+            },
+            "read": {
+              "type": "boolean"
+            },
+            "created_at": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "creator_id",
+            "type",
+            "channel",
+            "title",
+            "body",
+            "read",
+            "created_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "NotificationPreferences": {
+        "type": "object",
+        "properties": {
+          "creator_id": {
+            "type": "string"
+          },
+          "in_app": {
+            "type": "boolean"
+          },
+          "push": {
+            "type": "boolean"
+          },
+          "email": {
+            "type": "boolean"
+          },
+          "muted_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "creator_id",
+          "in_app",
+          "push",
+          "email",
+          "muted_types"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateNotificationPreferences": {
+        "type": "object",
+        "properties": {
+          "creator_id": {
+            "type": "string"
+          },
+          "in_app": {
+            "type": "boolean"
+          },
+          "push": {
+            "type": "boolean"
+          },
+          "email": {
+            "type": "boolean"
+          },
+          "muted_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "MarkAllReadResponse": {
+        "type": "object",
+        "properties": {
+          "updated": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "updated"
+        ],
+        "additionalProperties": false
+      },
+      "AnalyticsAggregate": {
+        "type": "object",
+        "properties": {
+          "total_views": {
+            "nullable": true,
+            "type": "number"
+          },
+          "total_likes": {
+            "nullable": true,
+            "type": "number"
+          },
+          "total_comments": {
+            "nullable": true,
+            "type": "number"
+          },
+          "total_shares": {
+            "nullable": true,
+            "type": "number"
+          },
+          "avg_watch_time_seconds": {
+            "nullable": true,
+            "type": "number"
+          },
+          "avg_engagement_rate": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": [
+          "total_views",
+          "total_likes",
+          "total_comments",
+          "total_shares",
+          "avg_watch_time_seconds",
+          "avg_engagement_rate"
+        ],
+        "additionalProperties": false
+      },
+      "DashboardSeriesPoint": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "views": {
+            "nullable": true,
+            "type": "number"
+          },
+          "likes": {
+            "nullable": true,
+            "type": "number"
+          },
+          "comments": {
+            "nullable": true,
+            "type": "number"
+          },
+          "shares": {
+            "nullable": true,
+            "type": "number"
+          },
+          "engagement_rate": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "views",
+          "likes",
+          "comments",
+          "shares",
+          "engagement_rate"
+        ],
+        "additionalProperties": false
+      },
+      "PlatformMetricsSummary": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "tiktok",
+              "instagram",
+              "youtube",
+              "linkedin",
+              "facebook"
+            ]
+          },
+          "views": {
+            "nullable": true,
+            "type": "number"
+          },
+          "likes": {
+            "nullable": true,
+            "type": "number"
+          },
+          "comments": {
+            "nullable": true,
+            "type": "number"
+          },
+          "shares": {
+            "nullable": true,
+            "type": "number"
+          },
+          "watch_time_seconds": {
+            "nullable": true,
+            "type": "number"
+          },
+          "engagement_rate": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": [
+          "platform",
+          "views",
+          "likes",
+          "comments",
+          "shares",
+          "watch_time_seconds",
+          "engagement_rate"
+        ],
+        "additionalProperties": false
+      },
+      "AnalyticsDashboardResponse": {
+        "type": "object",
+        "properties": {
+          "creator_id": {
+            "type": "string"
+          },
+          "range_days": {
+            "type": "number"
+          },
+          "since": {
+            "type": "string"
+          },
+          "post_count": {
+            "type": "number"
+          },
+          "metrics_count": {
+            "type": "number"
+          },
+          "aggregate": {
+            "type": "object",
+            "properties": {
+              "total_views": {
+                "nullable": true,
+                "type": "number"
+              },
+              "total_likes": {
+                "nullable": true,
+                "type": "number"
+              },
+              "total_comments": {
+                "nullable": true,
+                "type": "number"
+              },
+              "total_shares": {
+                "nullable": true,
+                "type": "number"
+              },
+              "avg_watch_time_seconds": {
+                "nullable": true,
+                "type": "number"
+              },
+              "avg_engagement_rate": {
+                "nullable": true,
+                "type": "number"
+              }
+            },
+            "required": [
+              "total_views",
+              "total_likes",
+              "total_comments",
+              "total_shares",
+              "avg_watch_time_seconds",
+              "avg_engagement_rate"
+            ],
+            "additionalProperties": false
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "date": {
+                  "type": "string"
+                },
+                "views": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "likes": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "comments": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "shares": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "engagement_rate": {
+                  "nullable": true,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "date",
+                "views",
+                "likes",
+                "comments",
+                "shares",
+                "engagement_rate"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "by_platform": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "tiktok",
+                    "instagram",
+                    "youtube",
+                    "linkedin",
+                    "facebook"
+                  ]
+                },
+                "views": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "likes": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "comments": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "shares": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "watch_time_seconds": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "engagement_rate": {
+                  "nullable": true,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "platform",
+                "views",
+                "likes",
+                "comments",
+                "shares",
+                "watch_time_seconds",
+                "engagement_rate"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "creator_id",
+          "range_days",
+          "since",
+          "post_count",
+          "metrics_count",
+          "aggregate"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "paths": {
+    "/auth/signup": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Create an account",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Account created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "409": {
+            "description": "Email already registered"
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Sign in with email and password",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credentials"
+          }
+        }
+      }
+    },
+    "/auth/forgot-password": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Request a password reset email",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reset email sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/reset-password": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Reset a password with a token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetConfirm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or expired token"
+          }
+        }
+      }
+    },
+    "/auth/verify-email": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Verify an email address",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Email verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyEmailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or expired token"
+          }
+        }
+      }
+    },
+    "/assets": {
+      "get": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "List assets",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creator_id",
+            "in": "query",
+            "required": false,
+            "description": "Creator id. The gateway normally injects this from the JWT.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Asset page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Create an asset and get an upload URL",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAssetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Asset created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateAssetResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      }
+    },
+    "/assets/{assetId}": {
+      "get": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Get an asset",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "description": "Asset id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Asset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Delete an asset",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "description": "Asset id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      }
+    },
+    "/assets/{assetId}/confirm": {
+      "post": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Confirm an upload and start processing",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "description": "Asset id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Processing started"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      }
+    },
+    "/posts": {
+      "get": {
+        "tags": [
+          "Posts"
+        ],
+        "summary": "List posts",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creator_id",
+            "in": "query",
+            "required": false,
+            "description": "Creator id. The gateway normally injects this from the JWT.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/PostStatus"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Posts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Posts"
+        ],
+        "summary": "Create or schedule a post",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePostRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Post created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      }
+    },
+    "/posts/{postId}": {
+      "get": {
+        "tags": [
+          "Posts"
+        ],
+        "summary": "Get a post",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "postId",
+            "in": "path",
+            "required": true,
+            "description": "Post id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Post",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Posts"
+        ],
+        "summary": "Cancel, retry or reschedule a post",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "postId",
+            "in": "path",
+            "required": true,
+            "description": "Post id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "cancel",
+                      "reschedule"
+                    ]
+                  },
+                  "scheduled_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated post",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/posts/{postId}/retry": {
+      "post": {
+        "tags": [
+          "Posts"
+        ],
+        "summary": "Retry a failed post",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "postId",
+            "in": "path",
+            "required": true,
+            "description": "Post id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Post queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/channels": {
+      "get": {
+        "tags": [
+          "Channels"
+        ],
+        "summary": "List connected channels",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creator_id",
+            "in": "query",
+            "required": false,
+            "description": "Creator id. The gateway normally injects this from the JWT.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Channels",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Channel"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      }
+    },
+    "/channels/{channelId}": {
+      "delete": {
+        "tags": [
+          "Channels"
+        ],
+        "summary": "Disconnect a channel",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "description": "Channel id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      }
+    },
+    "/notifications": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "List notifications",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creator_id",
+            "in": "query",
+            "required": false,
+            "description": "Creator id. The gateway normally injects this from the JWT.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notifications",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceNotificationList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      }
+    },
+    "/notifications/read-all": {
+      "post": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Mark every notification as read",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkAllReadResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      }
+    },
+    "/notifications/preferences": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Get notification preferences",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creator_id",
+            "in": "query",
+            "required": false,
+            "description": "Creator id. The gateway normally injects this from the JWT.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preferences",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreferences"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Update notification preferences",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationPreferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Preferences",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreferences"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      }
+    },
+    "/analytics/dashboard": {
+      "get": {
+        "tags": [
+          "Analytics"
+        ],
+        "summary": "Aggregated dashboard metrics",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creator_id",
+            "in": "query",
+            "required": false,
+            "description": "Creator id. The gateway normally injects this from the JWT.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7",
+                "30",
+                "90"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dashboard metrics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsDashboardResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "422": {
+            "description": "Invalid range"
+          }
+        }
+      }
+    }
+  }
+}

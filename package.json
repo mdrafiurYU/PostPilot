@@ -14,7 +14,8 @@
     "lint": "eslint . --ext .ts,.tsx",
     "format": "prettier --write .",
     "migrate:up": "node-pg-migrate up -m migrations/migrations",
-    "migrate:down": "node-pg-migrate down -m migrations/migrations"
+    "migrate:down": "node-pg-migrate down -m migrations/migrations",
+    "generate:openapi": "pnpm --filter @postpilot/contracts build && node scripts/generate-openapi.mjs"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^7.18.0",
