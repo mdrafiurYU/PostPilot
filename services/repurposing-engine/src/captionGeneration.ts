@@ -7,7 +7,12 @@ const logger = createLogger('repurposing-engine')
 
 import { randomUUID } from 'crypto'
 import type { Clip, Caption, Platform } from '@postpilot/types'
-import { insertCaption } from './db.js'
+import {
+  getBrandVoiceByCreator,
+  getCreatorIdByAssetId,
+  insertCaption,
+  type BrandVoiceContext,
+} from './db.js'
 
 // ─── Constants ────────────────────────────────────────────────────────────
 
@@ -60,6 +65,26 @@ ${hashtagString}`
 
 // ─── LLM caption generation ───────────────────────────────────────────────
 
+export function buildBrandVoicePrompt(voice?: BrandVoiceContext | null): string {
+  if (!voice) return ''
+
+  const lines = [`Brand voice: ${voice.tone}`]
+  if (voice.description) lines.push(voice.description)
+  if (voice.banned_words.length > 0) {
+    lines.push(`Never use these words: ${voice.banned_words.join(', ')}`)
+  }
+  lines.push(`Emoji policy: ${voice.emoji_policy}`)
+  if (voice.example_captions.length > 0) {
+    lines.push(
+      `Example captions in this voice:\n${voice.example_captions
+        .slice(0, 3)
+        .map((caption) => `- ${caption}`)
+        .join('\n')}`,
+    )
+  }
+  return lines.join('\n')
+}
+
 /**
  * Calls the OpenRouter chat completions API to generate a platform-appropriate caption for a clip.
  * Returns a stub caption when OPENROUTER_API_KEY is not set.
@@ -68,7 +93,8 @@ export async function generateCaption(
   clip: Clip,
   platform: Platform,
   hashtags: string[],
-  transcriptionText: string
+  transcriptionText: string,
+  brandVoice?: BrandVoiceContext | null
 ): Promise<string> {
   const apiKey = process.env.OPENROUTER_API_KEY
 
@@ -86,13 +112,15 @@ export async function generateCaption(
       ? `Embed these hashtags naturally in the caption: ${hashtags.map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' ')}.`
       : 'Do not add hashtags.'
 
+  const voiceGuidance = buildBrandVoicePrompt(brandVoice)
+
   const prompt = `You are a social media copywriter. Write a ${platform} caption for a video clip.
 
 Platform: ${platform}
 Character limit: ${charLimit} characters (STRICT — do not exceed)
 Clip duration: ${clip.duration_seconds} seconds
 Transcription excerpt: "${transcriptionText.slice(0, 500)}"
-
+${voiceGuidance ? `\n${voiceGuidance}\n` : ''}
 ${hashtagHint}
 
 Write only the caption text. No explanations, no quotes around the output.`
@@ -123,9 +151,11 @@ export async function generateCaptionsForClip(
   transcriptionText: string
 ): Promise<Caption[]> {
   const captions: Caption[] = []
+  const creatorId = await getCreatorIdByAssetId(clip.asset_id)
+  const brandVoice = creatorId ? await getBrandVoiceByCreator(creatorId) : null
 
   for (const platform of PLATFORMS) {
-    const text = await generateCaption(clip, platform, hashtags, transcriptionText)
+    const text = await generateCaption(clip, platform, hashtags, transcriptionText, brandVoice)
 
     const caption: Caption = {
       id: randomUUID(),

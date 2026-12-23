@@ -17,6 +17,17 @@ import {
   updatePreferences,
   type NotificationPreferences,
 } from '@/lib/api/notifications'
+import {
+  brandVoiceKeys,
+  getBrandVoice,
+  updateBrandVoice,
+  type BrandVoice,
+} from '@/lib/api/brandVoice'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Select } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/toast'
 
 function Section({ title, description, children, variant = 'default' }: {
@@ -147,6 +158,49 @@ export default function SettingsPage() {
         creator_id: creatorId,
       }),
     onSuccess: () => toast({ title: 'Preferences saved', variant: 'success' }),
+  })
+
+  // ── Brand voice ──────────────────────────────────────────────────────────
+  const { data: brandVoice, isLoading: brandVoiceLoading } = useQuery({
+    queryKey: brandVoiceKeys.detail(creatorId ?? ''),
+    queryFn: () => getBrandVoice(creatorId!),
+    enabled: !!creatorId,
+  })
+
+  const [tone, setTone] = useState('professional')
+  const [voiceDescription, setVoiceDescription] = useState('')
+  const [bannedWords, setBannedWords] = useState('')
+  const [emojiPolicy, setEmojiPolicy] = useState<BrandVoice['emoji_policy']>('sparingly')
+  const [exampleCaptions, setExampleCaptions] = useState('')
+
+  useEffect(() => {
+    if (!brandVoice) return
+    setTone(brandVoice.tone)
+    setVoiceDescription(brandVoice.description ?? '')
+    setBannedWords(brandVoice.banned_words.join(', '))
+    setEmojiPolicy(brandVoice.emoji_policy)
+    setExampleCaptions(brandVoice.example_captions.join('\n'))
+  }, [brandVoice])
+
+  const saveBrandVoiceMutation = useMutation({
+    mutationFn: () =>
+      updateBrandVoice(creatorId!, {
+        tone,
+        description: voiceDescription.trim() || null,
+        banned_words: bannedWords
+          .split(',')
+          .map((word) => word.trim())
+          .filter(Boolean),
+        emoji_policy: emojiPolicy,
+        example_captions: exampleCaptions
+          .split('\n')
+          .map((caption) => caption.trim())
+          .filter(Boolean),
+      }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(brandVoiceKeys.detail(creatorId!), updated)
+      toast({ title: 'Brand voice saved', variant: 'success' })
+    },
   })
 
   // ── Delete account ───────────────────────────────────────────────────────
@@ -290,6 +344,98 @@ export default function SettingsPage() {
             )}
           </div>
         </form>
+      </Section>
+
+      <Section
+        title="Brand voice"
+        description="Shape how AI captions and the copilot sound for your content."
+      >
+        {brandVoiceLoading ? (
+          <p className="text-sm text-gray-500">Loading…</p>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              saveBrandVoiceMutation.mutate()
+            }}
+            className="flex flex-col gap-4"
+          >
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="voice-tone">Tone</Label>
+                <Select id="voice-tone" value={tone} onChange={(e) => setTone(e.target.value)}>
+                  {[
+                    'professional',
+                    'friendly',
+                    'playful',
+                    'bold',
+                    'educational',
+                    'inspirational',
+                  ].map((option) => (
+                    <option key={option} value={option}>
+                      {option.charAt(0).toUpperCase() + option.slice(1)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="voice-emoji">Emoji policy</Label>
+                <Select
+                  id="voice-emoji"
+                  value={emojiPolicy}
+                  onChange={(e) => setEmojiPolicy(e.target.value as BrandVoice['emoji_policy'])}
+                >
+                  <option value="never">Never</option>
+                  <option value="sparingly">Sparingly</option>
+                  <option value="freely">Freely</option>
+                </Select>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="voice-description">Voice description</Label>
+              <Textarea
+                id="voice-description"
+                value={voiceDescription}
+                onChange={(e) => setVoiceDescription(e.target.value)}
+                maxLength={1000}
+                className="min-h-[80px]"
+                placeholder="Short, punchy sentences. Warm but direct. Avoid corporate jargon."
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="voice-banned">Banned words</Label>
+              <Input
+                id="voice-banned"
+                value={bannedWords}
+                onChange={(e) => setBannedWords(e.target.value)}
+                placeholder="synergy, leverage, hack"
+              />
+              <p className="text-xs text-gray-500">Comma-separated.</p>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="voice-examples">Example captions</Label>
+              <Textarea
+                id="voice-examples"
+                value={exampleCaptions}
+                onChange={(e) => setExampleCaptions(e.target.value)}
+                className="min-h-[100px]"
+                placeholder="One example per line"
+              />
+            </div>
+
+            <div className="flex items-center gap-3">
+              <Button type="submit" disabled={saveBrandVoiceMutation.isPending}>
+                {saveBrandVoiceMutation.isPending ? 'Saving…' : 'Save brand voice'}
+              </Button>
+              {saveBrandVoiceMutation.isError && (
+                <span className="text-sm text-red-600">Failed to save.</span>
+              )}
+            </div>
+          </form>
+        )}
       </Section>
 
       <Section title="Password" description="Use at least 6 characters.">

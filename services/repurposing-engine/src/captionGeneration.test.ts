@@ -5,6 +5,7 @@ import {
   PLATFORMS,
   enforceCharLimit,
   buildCaptionWithHashtags,
+  buildBrandVoicePrompt,
   generateCaptionsForClip,
 } from './captionGeneration.js'
 
@@ -15,6 +16,8 @@ vi.mock('./db.js', () => ({
   insertClip: vi.fn(),
   getClipsByAssetId: vi.fn(async () => []),
   updateClipSubtitlesKey: vi.fn(),
+  getCreatorIdByAssetId: vi.fn(async () => null),
+  getBrandVoiceByCreator: vi.fn(async () => null),
 }))
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -33,6 +36,29 @@ function makeClip(overrides: Partial<Clip> = {}): Clip {
     ...overrides,
   }
 }
+
+// ─── buildBrandVoicePrompt ────────────────────────────────────────────────
+
+describe('buildBrandVoicePrompt', () => {
+  it('returns an empty string without a voice', () => {
+    expect(buildBrandVoicePrompt(null)).toBe('')
+  })
+
+  it('includes tone, banned words and examples', () => {
+    const prompt = buildBrandVoicePrompt({
+      tone: 'playful',
+      description: 'Short and punchy.',
+      banned_words: ['synergy'],
+      emoji_policy: 'sparingly',
+      example_captions: ['Big news!'],
+    })
+
+    expect(prompt).toContain('playful')
+    expect(prompt).toContain('Short and punchy.')
+    expect(prompt).toContain('synergy')
+    expect(prompt).toContain('Big news!')
+  })
+})
 
 // ─── PLATFORM_CHAR_LIMITS ─────────────────────────────────────────────────
 

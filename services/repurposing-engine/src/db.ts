@@ -34,6 +34,41 @@ export async function getClipsByAssetId(assetId: string): Promise<Clip[]> {
   return result.rows
 }
 
+// ─── Brand voice ────────────────────────────────────────────────────────────
+
+export interface BrandVoiceContext {
+  tone: string
+  description: string | null
+  banned_words: string[]
+  emoji_policy: string
+  example_captions: string[]
+}
+
+export async function getCreatorIdByAssetId(assetId: string): Promise<string | null> {
+  const result = await pool.query('SELECT creator_id FROM assets WHERE id = $1', [assetId])
+  return (result.rows[0]?.creator_id as string | undefined) ?? null
+}
+
+export async function getBrandVoiceByCreator(
+  creatorId: string,
+): Promise<BrandVoiceContext | null> {
+  const result = await pool.query(
+    `SELECT tone, description, banned_words, emoji_policy, example_captions
+     FROM brand_voices WHERE creator_id = $1`,
+    [creatorId],
+  )
+  const row = result.rows[0]
+  if (!row) return null
+
+  return {
+    tone: row.tone as string,
+    description: (row.description as string | null) ?? null,
+    banned_words: (row.banned_words as string[]) ?? [],
+    emoji_policy: row.emoji_policy as string,
+    example_captions: (row.example_captions as string[]) ?? [],
+  }
+}
+
 export async function insertCaption(caption: Caption): Promise<Caption> {
   const result = await pool.query<Caption>(
     `INSERT INTO captions

@@ -43,6 +43,20 @@ vi.mock('@/lib/api/notifications', () => ({
   updatePreferences: vi.fn(),
 }))
 
+vi.mock('@/lib/api/brandVoice', () => ({
+  brandVoiceKeys: { detail: (id: string) => ['brand-voice', id] },
+  getBrandVoice: vi.fn(async () => ({
+    creator_id: 'creator-1',
+    tone: 'professional',
+    description: null,
+    banned_words: [],
+    emoji_policy: 'sparingly',
+    example_captions: [],
+    updated_at: null,
+  })),
+  updateBrandVoice: vi.fn(),
+}))
+
 import SettingsPage from '@/app/(app)/settings/page'
 import { getProfile, updateProfile, changePassword, resendVerification } from '@/lib/api/users'
 

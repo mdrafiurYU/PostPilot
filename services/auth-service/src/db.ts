@@ -349,6 +349,71 @@ export async function deleteChannelTokens(vaultKey: string): Promise<void> {
   await pool.query('DELETE FROM channel_tokens WHERE vault_key = $1', [vaultKey])
 }
 
+// ─── Brand voice ───────────────────────────────────────────────────────────
+
+export interface BrandVoice {
+  id: string
+  creator_id: string
+  tone: string
+  description: string | null
+  banned_words: string[]
+  emoji_policy: 'never' | 'sparingly' | 'freely'
+  example_captions: string[]
+  updated_at: Date
+}
+
+function rowToBrandVoice(row: Record<string, unknown>): BrandVoice {
+  return {
+    id: row.id as string,
+    creator_id: row.creator_id as string,
+    tone: row.tone as string,
+    description: (row.description as string | null) ?? null,
+    banned_words: (row.banned_words as string[]) ?? [],
+    emoji_policy: row.emoji_policy as BrandVoice['emoji_policy'],
+    example_captions: (row.example_captions as string[]) ?? [],
+    updated_at: row.updated_at as Date,
+  }
+}
+
+export async function getBrandVoice(creatorId: string): Promise<BrandVoice | null> {
+  const result = await pool.query('SELECT * FROM brand_voices WHERE creator_id = $1', [creatorId])
+  return result.rows[0] ? rowToBrandVoice(result.rows[0]) : null
+}
+
+export async function upsertBrandVoice(
+  creatorId: string,
+  input: {
+    tone: string
+    description?: string | null
+    banned_words: string[]
+    emoji_policy: BrandVoice['emoji_policy']
+    example_captions: string[]
+  },
+): Promise<BrandVoice> {
+  const result = await pool.query(
+    `INSERT INTO brand_voices
+       (creator_id, tone, description, banned_words, emoji_policy, example_captions, updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6, now())
+     ON CONFLICT (creator_id) DO UPDATE SET
+       tone = EXCLUDED.tone,
+       description = EXCLUDED.description,
+       banned_words = EXCLUDED.banned_words,
+       emoji_policy = EXCLUDED.emoji_policy,
+       example_captions = EXCLUDED.example_captions,
+       updated_at = now()
+     RETURNING *`,
+    [
+      creatorId,
+      input.tone,
+      input.description ?? null,
+      input.banned_words,
+      input.emoji_policy,
+      input.example_captions,
+    ],
+  )
+  return rowToBrandVoice(result.rows[0])
+}
+
 // ─── Health / shutdown helpers ──────────────────────────────────────────────
 
 /** Readiness probe: verifies the database connection works. */

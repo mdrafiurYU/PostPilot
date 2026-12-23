@@ -36,6 +36,9 @@ import {
   insertPasswordResetToken,
   consumePasswordResetToken,
   deletePasswordResetTokens,
+  getBrandVoice,
+  upsertBrandVoice,
+  type BrandVoice,
   type User,
   pingDatabase,
   closePool,
@@ -587,6 +590,91 @@ app.delete('/channels/:id', async (req: Request, res: Response) => {
 // ─── Health check ─────────────────────────────────────────────────────────
 // ─── Readiness check ─────────────────────────────────────────────────────
 // Verifies the service can reach its database (Cloud Run readiness probe).
+// ─── Brand voice ───────────────────────────────────────────────────────────
+
+const EMOJI_POLICIES = new Set(['never', 'sparingly', 'freely'])
+
+function parseStringArray(value: unknown, maxItems: number, maxLength: number): string[] | null {
+  if (value == null) return []
+  if (!Array.isArray(value) || value.length > maxItems) return null
+
+  const items: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') return null
+    const trimmed = item.trim()
+    if (!trimmed || trimmed.length > maxLength) return null
+    items.push(trimmed)
+  }
+  return items
+}
+
+app.get('/brand-voices/:creatorId', async (req: Request, res: Response) => {
+  const { creatorId } = req.params
+  const headerCreatorId = req.headers['x-creator-id']
+  if (typeof headerCreatorId === 'string' && headerCreatorId && headerCreatorId !== creatorId) {
+    return res.status(403).json({ error: 'Forbidden' })
+  }
+
+  const voice = await getBrandVoice(creatorId)
+  return res.status(200).json(
+    voice ?? {
+      creator_id: creatorId,
+      tone: 'professional',
+      description: null,
+      banned_words: [],
+      emoji_policy: 'sparingly',
+      example_captions: [],
+      updated_at: null,
+    },
+  )
+})
+
+app.put('/brand-voices/:creatorId', async (req: Request, res: Response) => {
+  const { creatorId } = req.params
+  const headerCreatorId = req.headers['x-creator-id']
+  if (typeof headerCreatorId === 'string' && headerCreatorId && headerCreatorId !== creatorId) {
+    return res.status(403).json({ error: 'Forbidden' })
+  }
+
+  const user = await getUserById(creatorId)
+  if (!user) return res.status(404).json({ error: 'Creator not found' })
+
+  const { tone, description, banned_words, emoji_policy, example_captions } = req.body as {
+    tone?: unknown
+    description?: unknown
+    banned_words?: unknown
+    emoji_policy?: unknown
+    example_captions?: unknown
+  }
+
+  if (typeof tone !== 'string' || !tone.trim() || tone.length > 50) {
+    return res.status(422).json({ error: 'tone must be a string up to 50 characters' })
+  }
+  if (description != null && (typeof description !== 'string' || description.length > 1000)) {
+    return res.status(422).json({ error: 'description must be a string up to 1000 characters' })
+  }
+  const banned = parseStringArray(banned_words, 50, 50)
+  if (!banned) {
+    return res.status(422).json({ error: 'banned_words must be an array of up to 50 short strings' })
+  }
+  if (typeof emoji_policy !== 'string' || !EMOJI_POLICIES.has(emoji_policy)) {
+    return res.status(422).json({ error: 'emoji_policy must be never, sparingly or freely' })
+  }
+  const examples = parseStringArray(example_captions, 5, 500)
+  if (!examples) {
+    return res.status(422).json({ error: 'example_captions must be an array of up to 5 strings' })
+  }
+
+  const saved = await upsertBrandVoice(creatorId, {
+    tone: tone.trim(),
+    description: typeof description === 'string' ? description.trim() || null : null,
+    banned_words: banned,
+    emoji_policy: emoji_policy as BrandVoice['emoji_policy'],
+    example_captions: examples,
+  })
+  return res.status(200).json(saved)
+})
+
 app.get('/ready', async (_req: Request, res: Response) => {
   try {
     await pingDatabase()
