@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSession } from 'next-auth/react'
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Image as ImageIcon, Video } from 'lucide-react'
 import { getAssets, assetsKeys } from '@/lib/api/assets'
 import { getAssetStatusDisplay } from '@/lib/validation'
@@ -77,7 +77,13 @@ export default function AssetsPage() {
   const [statusFilter, setStatusFilter] = useState('')
 
   // Debounce the search box so we don't hit the API on every keystroke.
+  // Skip the initial run so it can't reset pagination right after mount.
+  const searchInitialized = useRef(false)
   useEffect(() => {
+    if (!searchInitialized.current) {
+      searchInitialized.current = true
+      return
+    }
     const timer = setTimeout(() => {
       setDebouncedSearch(search.trim())
       setOffset(0)
