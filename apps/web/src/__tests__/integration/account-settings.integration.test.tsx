@@ -57,6 +57,13 @@ vi.mock('@/lib/api/brandVoice', () => ({
   updateBrandVoice: vi.fn(),
 }))
 
+vi.mock('@/lib/api/workspaces', () => ({
+  workspacesKeys: { all: ['workspaces'] },
+  getWorkspaces: vi.fn(async () => []),
+  createWorkspace: vi.fn(),
+  inviteToWorkspace: vi.fn(),
+}))
+
 import SettingsPage from '@/app/(app)/settings/page'
 import { getProfile, updateProfile, changePassword, resendVerification } from '@/lib/api/users'
 

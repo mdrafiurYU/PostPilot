@@ -414,6 +414,278 @@ export async function upsertBrandVoice(
   return rowToBrandVoice(result.rows[0])
 }
 
+// ─── Workspaces ────────────────────────────────────────────────────────────
+
+export interface Workspace {
+  id: string
+  name: string
+  owner_id: string
+  role: string
+  member_count: number
+  created_at: Date
+}
+
+export interface WorkspaceMember {
+  user_id: string
+  email: string
+  name: string | null
+  role: string
+  created_at: Date
+}
+
+export interface WorkspaceInvite {
+  id: string
+  workspace_id: string
+  email: string
+  role: string
+  token: string
+  status: string
+  created_at: Date
+  expires_at: Date
+}
+
+export async function createWorkspace(ownerId: string, name: string): Promise<Workspace> {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const result = await client.query(
+      'INSERT INTO workspaces (name, owner_id) VALUES ($1, $2) RETURNING *',
+      [name, ownerId],
+    )
+    await client.query(
+      'INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)',
+      [result.rows[0].id, ownerId, 'owner'],
+    )
+    await client.query('COMMIT')
+    return {
+      id: result.rows[0].id as string,
+      name: result.rows[0].name as string,
+      owner_id: result.rows[0].owner_id as string,
+      role: 'owner',
+      member_count: 1,
+      created_at: result.rows[0].created_at as Date,
+    }
+  } catch (err) {
+    await client.query('ROLLBACK')
+    throw err
+  } finally {
+    client.release()
+  }
+}
+
+export async function getWorkspacesForUser(userId: string): Promise<Workspace[]> {
+  const result = await pool.query(
+    `SELECT w.*, wm.role,
+       (SELECT count(*) FROM workspace_members m WHERE m.workspace_id = w.id) AS member_count
+     FROM workspaces w
+     JOIN workspace_members wm ON wm.workspace_id = w.id
+     WHERE wm.user_id = $1
+     ORDER BY w.created_at DESC`,
+    [userId],
+  )
+  return result.rows.map((row) => ({
+    id: row.id as string,
+    name: row.name as string,
+    owner_id: row.owner_id as string,
+    role: row.role as string,
+    member_count: Number(row.member_count),
+    created_at: row.created_at as Date,
+  }))
+}
+
+export async function getWorkspaceMembers(workspaceId: string): Promise<WorkspaceMember[]> {
+  const result = await pool.query(
+    `SELECT wm.user_id, wm.role, wm.created_at, u.email, u.name
+     FROM workspace_members wm
+     JOIN users u ON u.id = wm.user_id
+     WHERE wm.workspace_id = $1
+     ORDER BY wm.created_at ASC`,
+    [workspaceId],
+  )
+  return result.rows.map((row) => ({
+    user_id: row.user_id as string,
+    email: row.email as string,
+    name: (row.name as string | null) ?? null,
+    role: row.role as string,
+    created_at: row.created_at as Date,
+  }))
+}
+
+export async function isWorkspaceMember(
+  workspaceId: string,
+  userId: string,
+): Promise<boolean> {
+  const result = await pool.query(
+    'SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2',
+    [workspaceId, userId],
+  )
+  return result.rows.length > 0
+}
+
+export async function createWorkspaceInvite(input: {
+  workspaceId: string
+  email: string
+  role: string
+  token: string
+  expiresAt: Date
+}): Promise<WorkspaceInvite> {
+  const result = await pool.query(
+    `INSERT INTO workspace_invites (workspace_id, email, role, token, expires_at)
+     VALUES ($1,$2,$3,$4,$5)
+     RETURNING *`,
+    [input.workspaceId, input.email, input.role, input.token, input.expiresAt],
+  )
+  return result.rows[0] as WorkspaceInvite
+}
+
+export async function getWorkspaceInviteByToken(
+  token: string,
+): Promise<(WorkspaceInvite & { workspace_name: string }) | null> {
+  const result = await pool.query(
+    `SELECT i.*, w.name AS workspace_name
+     FROM workspace_invites i
+     JOIN workspaces w ON w.id = i.workspace_id
+     WHERE i.token = $1`,
+    [token],
+  )
+  if (result.rows.length === 0) return null
+  return result.rows[0] as WorkspaceInvite & { workspace_name: string }
+}
+
+export async function acceptWorkspaceInvite(
+  token: string,
+  userId: string,
+): Promise<string | null> {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const invite = await client.query(
+      `SELECT * FROM workspace_invites
+       WHERE token = $1 AND status = 'pending' AND expires_at > now()
+       FOR UPDATE`,
+      [token],
+    )
+    if (invite.rows.length === 0) {
+      await client.query('ROLLBACK')
+      return null
+    }
+
+    await client.query(
+      `INSERT INTO workspace_members (workspace_id, user_id, role)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+      [invite.rows[0].workspace_id, userId, invite.rows[0].role],
+    )
+    await client.query("UPDATE workspace_invites SET status = 'accepted' WHERE id = $1", [
+      invite.rows[0].id,
+    ])
+    await client.query('COMMIT')
+    return invite.rows[0].workspace_id as string
+  } catch (err) {
+    await client.query('ROLLBACK')
+    throw err
+  } finally {
+    client.release()
+  }
+}
+
+// ─── Client approvals ──────────────────────────────────────────────────────
+
+export interface ApprovalRequest {
+  id: string
+  creator_id: string
+  workspace_id: string | null
+  resource_type: string
+  resource_id: string
+  title: string
+  caption: string | null
+  platform: string | null
+  scheduled_at: Date | null
+  status: string
+  token: string
+  feedback: string | null
+  created_at: Date
+  responded_at: Date | null
+}
+
+function rowToApproval(row: Record<string, unknown>): ApprovalRequest {
+  return {
+    id: row.id as string,
+    creator_id: row.creator_id as string,
+    workspace_id: (row.workspace_id as string | null) ?? null,
+    resource_type: row.resource_type as string,
+    resource_id: row.resource_id as string,
+    title: row.title as string,
+    caption: (row.caption as string | null) ?? null,
+    platform: (row.platform as string | null) ?? null,
+    scheduled_at: (row.scheduled_at as Date | null) ?? null,
+    status: row.status as string,
+    token: row.token as string,
+    feedback: (row.feedback as string | null) ?? null,
+    created_at: row.created_at as Date,
+    responded_at: (row.responded_at as Date | null) ?? null,
+  }
+}
+
+export async function createApprovalRequest(input: {
+  creatorId: string
+  workspaceId?: string | null
+  resourceType: string
+  resourceId: string
+  title: string
+  caption?: string | null
+  platform?: string | null
+  scheduledAt?: Date | null
+  token: string
+}): Promise<ApprovalRequest> {
+  const result = await pool.query(
+    `INSERT INTO approval_requests
+       (creator_id, workspace_id, resource_type, resource_id, title, caption, platform, scheduled_at, token)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     RETURNING *`,
+    [
+      input.creatorId,
+      input.workspaceId ?? null,
+      input.resourceType,
+      input.resourceId,
+      input.title,
+      input.caption ?? null,
+      input.platform ?? null,
+      input.scheduledAt ?? null,
+      input.token,
+    ],
+  )
+  return rowToApproval(result.rows[0])
+}
+
+export async function getApprovalByToken(token: string): Promise<ApprovalRequest | null> {
+  const result = await pool.query('SELECT * FROM approval_requests WHERE token = $1', [token])
+  return result.rows[0] ? rowToApproval(result.rows[0]) : null
+}
+
+export async function respondToApproval(
+  token: string,
+  status: 'approved' | 'changes_requested',
+  feedback?: string | null,
+): Promise<ApprovalRequest | null> {
+  const result = await pool.query(
+    `UPDATE approval_requests
+     SET status = $2, feedback = $3, responded_at = now()
+     WHERE token = $1 AND status = 'pending'
+     RETURNING *`,
+    [token, status, feedback ?? null],
+  )
+  return result.rows[0] ? rowToApproval(result.rows[0]) : null
+}
+
+export async function getApprovalsByCreator(creatorId: string): Promise<ApprovalRequest[]> {
+  const result = await pool.query(
+    'SELECT * FROM approval_requests WHERE creator_id = $1 ORDER BY created_at DESC',
+    [creatorId],
+  )
+  return result.rows.map(rowToApproval)
+}
+
 // ─── Health / shutdown helpers ──────────────────────────────────────────────
 
 /** Readiness probe: verifies the database connection works. */

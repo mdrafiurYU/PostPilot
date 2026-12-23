@@ -4,6 +4,7 @@ const logger = createLogger('auth-service')
 // Auth Service — Express HTTP server
 // Manages user registration, OAuth 2.0 connect/callback flows, automatic token refresh, and channel disconnect.
 
+import { randomBytes } from 'crypto'
 import express, { type Express } from 'express'
 import type { Request, Response } from 'express'
 import type { Platform } from '@postpilot/types'
@@ -38,6 +39,17 @@ import {
   deletePasswordResetTokens,
   getBrandVoice,
   upsertBrandVoice,
+  createWorkspace,
+  getWorkspacesForUser,
+  getWorkspaceMembers,
+  isWorkspaceMember,
+  createWorkspaceInvite,
+  getWorkspaceInviteByToken,
+  acceptWorkspaceInvite,
+  createApprovalRequest,
+  getApprovalByToken,
+  respondToApproval,
+  getApprovalsByCreator,
   type BrandVoice,
   type User,
   pingDatabase,
@@ -673,6 +685,185 @@ app.put('/brand-voices/:creatorId', async (req: Request, res: Response) => {
     example_captions: examples,
   })
   return res.status(200).json(saved)
+})
+
+// ─── Workspaces ────────────────────────────────────────────────────────────
+
+function requireCreatorHeader(req: Request, res: Response): string | null {
+  const header = req.headers['x-creator-id']
+  if (typeof header !== 'string' || !header) {
+    res.status(401).json({ error: 'Missing creator identity' })
+    return null
+  }
+  return header
+}
+
+app.get('/workspaces', async (req: Request, res: Response) => {
+  const creatorId = requireCreatorHeader(req, res)
+  if (!creatorId) return
+  return res.status(200).json(await getWorkspacesForUser(creatorId))
+})
+
+app.post('/workspaces', async (req: Request, res: Response) => {
+  const creatorId = requireCreatorHeader(req, res)
+  if (!creatorId) return
+
+  const { name } = req.body as { name?: unknown }
+  if (typeof name !== 'string' || !name.trim() || name.length > 80) {
+    return res.status(422).json({ error: 'name must be a string up to 80 characters' })
+  }
+
+  const workspace = await createWorkspace(creatorId, name.trim())
+  return res.status(201).json(workspace)
+})
+
+app.get('/workspaces/:id/members', async (req: Request, res: Response) => {
+  const creatorId = requireCreatorHeader(req, res)
+  if (!creatorId) return
+  if (!(await isWorkspaceMember(req.params.id, creatorId))) {
+    return res.status(403).json({ error: 'Forbidden' })
+  }
+  return res.status(200).json(await getWorkspaceMembers(req.params.id))
+})
+
+app.post('/workspaces/:id/invites', async (req: Request, res: Response) => {
+  const creatorId = requireCreatorHeader(req, res)
+  if (!creatorId) return
+  if (!(await isWorkspaceMember(req.params.id, creatorId))) {
+    return res.status(403).json({ error: 'Forbidden' })
+  }
+
+  const { email, role } = req.body as { email?: unknown; role?: unknown }
+  if (typeof email !== 'string' || !email.includes('@') || email.length > 254) {
+    return res.status(422).json({ error: 'email is required' })
+  }
+  const inviteRole =
+    typeof role === 'string' && ['admin', 'editor', 'viewer'].includes(role) ? role : 'editor'
+
+  const invite = await createWorkspaceInvite({
+    workspaceId: req.params.id,
+    email: email.trim(),
+    role: inviteRole,
+    token: randomBytes(24).toString('hex'),
+    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+  })
+  return res.status(201).json(invite)
+})
+
+app.get('/workspaces/invites/:token', async (req: Request, res: Response) => {
+  const invite = await getWorkspaceInviteByToken(req.params.token)
+  if (!invite) return res.status(404).json({ error: 'Invite not found' })
+  return res.status(200).json({
+    workspace_id: invite.workspace_id,
+    workspace_name: invite.workspace_name,
+    email: invite.email,
+    role: invite.role,
+    status: invite.status,
+    expires_at: invite.expires_at,
+  })
+})
+
+app.post('/workspaces/invites/:token/accept', async (req: Request, res: Response) => {
+  const creatorId = requireCreatorHeader(req, res)
+  if (!creatorId) return
+
+  const workspaceId = await acceptWorkspaceInvite(req.params.token, creatorId)
+  if (!workspaceId) return res.status(404).json({ error: 'Invite not found or expired' })
+  return res.status(200).json({ workspace_id: workspaceId })
+})
+
+// ─── Client approvals ─────────────────────────────────────────────────────
+
+app.post('/approvals', async (req: Request, res: Response) => {
+  const creatorId = requireCreatorHeader(req, res)
+  if (!creatorId) return
+
+  const { workspace_id, resource_type, resource_id, title, caption, platform, scheduled_at } =
+    req.body as {
+      workspace_id?: unknown
+      resource_type?: unknown
+      resource_id?: unknown
+      title?: unknown
+      caption?: unknown
+      platform?: unknown
+      scheduled_at?: unknown
+    }
+
+  if (typeof resource_type !== 'string' || typeof resource_id !== 'string') {
+    return res.status(422).json({ error: 'resource_type and resource_id are required' })
+  }
+  if (typeof title !== 'string' || !title.trim() || title.length > 200) {
+    return res.status(422).json({ error: 'title must be a string up to 200 characters' })
+  }
+
+  const workspaceId = typeof workspace_id === 'string' ? workspace_id : null
+  if (workspaceId && !(await isWorkspaceMember(workspaceId, creatorId))) {
+    return res.status(403).json({ error: 'Forbidden' })
+  }
+
+  const scheduledAt =
+    typeof scheduled_at === 'string' && scheduled_at ? new Date(scheduled_at) : null
+  if (scheduledAt && Number.isNaN(scheduledAt.getTime())) {
+    return res.status(422).json({ error: 'scheduled_at must be a valid date' })
+  }
+
+  const approval = await createApprovalRequest({
+    creatorId,
+    workspaceId,
+    resourceType: resource_type,
+    resourceId: resource_id,
+    title: title.trim(),
+    caption: typeof caption === 'string' ? caption.slice(0, 5000) : null,
+    platform: typeof platform === 'string' ? platform : null,
+    scheduledAt,
+    token: randomBytes(24).toString('hex'),
+  })
+  return res.status(201).json(approval)
+})
+
+app.get('/approvals', async (req: Request, res: Response) => {
+  const creatorId = requireCreatorHeader(req, res)
+  if (!creatorId) return
+  return res.status(200).json(await getApprovalsByCreator(creatorId))
+})
+
+app.get('/approvals/:token', async (req: Request, res: Response) => {
+  const approval = await getApprovalByToken(req.params.token)
+  if (!approval) return res.status(404).json({ error: 'Approval not found' })
+
+  return res.status(200).json({
+    title: approval.title,
+    caption: approval.caption,
+    platform: approval.platform,
+    scheduled_at: approval.scheduled_at,
+    status: approval.status,
+    feedback: approval.feedback,
+    created_at: approval.created_at,
+    responded_at: approval.responded_at,
+  })
+})
+
+app.post('/approvals/:token/respond', async (req: Request, res: Response) => {
+  const { status, feedback } = req.body as { status?: unknown; feedback?: unknown }
+
+  if (status !== 'approved' && status !== 'changes_requested') {
+    return res.status(422).json({ error: 'status must be approved or changes_requested' })
+  }
+
+  const updated = await respondToApproval(
+    req.params.token,
+    status as 'approved' | 'changes_requested',
+    typeof feedback === 'string' ? feedback.slice(0, 1000) : null,
+  )
+  if (!updated) {
+    return res.status(404).json({ error: 'Approval not found or already answered' })
+  }
+
+  return res.status(200).json({
+    status: updated.status,
+    feedback: updated.feedback,
+    responded_at: updated.responded_at,
+  })
 })
 
 app.get('/ready', async (_req: Request, res: Response) => {

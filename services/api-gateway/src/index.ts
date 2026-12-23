@@ -239,6 +239,9 @@ app.use('/auth', (req: Request, res: Response, next: NextFunction) => {
   next()
 })
 
+// Public client-approval pages: the token in the URL is the capability.
+app.use('/public/approvals', proxy(SERVICES.auth, '/approvals'))
+
 // Health check — unauthenticated, used by Cloud Run health checks
 app.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'api-gateway', uptime: process.uptime() })
@@ -252,6 +255,8 @@ app.use('/assets', proxy(SERVICES.asset, '/assets'))
 app.use('/auth', authProxy)
 app.use('/channels', proxy(SERVICES.auth, '/channels'))
 app.use('/brand-voices', proxy(SERVICES.auth, '/brand-voices'))
+app.use('/workspaces', proxy(SERVICES.auth, '/workspaces'))
+app.use('/approvals', proxy(SERVICES.auth, '/approvals'))
 app.use('/posts', proxy(SERVICES.publishing, '/posts'))
 app.use('/batches', proxy(SERVICES.publishing, '/batches'))
 app.use('/analytics/copilot', copilotRateLimit)

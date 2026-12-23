@@ -2,8 +2,11 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
+import { useMutation } from '@tanstack/react-query'
 import type { Post } from '@/types'
 import { canCancelOrReschedule } from '@/lib/posts'
+import { createApprovalRequest } from '@/lib/api/workspaces'
+import { useToast } from '@/components/ui/toast'
 
 interface PostDetailDrawerProps {
   post: Post | null
@@ -30,6 +33,25 @@ export default function PostDetailDrawer({
   onReschedule,
 }: PostDetailDrawerProps) {
   const [rescheduleDate, setRescheduleDate] = useState('')
+  const [approvalLink, setApprovalLink] = useState<string | null>(null)
+  const { toast } = useToast()
+
+  const approvalMutation = useMutation({
+    mutationFn: () =>
+      createApprovalRequest({
+        resourceType: 'post',
+        resourceId: post!.id,
+        title: post!.channel ? `${post!.channel.platform} post approval` : 'Post approval',
+        platform: post!.channel?.platform ?? null,
+        scheduledAt: new Date(post!.scheduled_at).toISOString(),
+      }),
+    onSuccess: (approval) => {
+      const link = `${window.location.origin}/approve/${approval.token}`
+      setApprovalLink(link)
+      void navigator.clipboard?.writeText(link)
+      toast({ title: 'Approval link copied', variant: 'success' })
+    },
+  })
 
   if (!post) return null
 
@@ -126,6 +148,34 @@ export default function PostDetailDrawer({
               Retry now
             </button>
           )}
+
+          <div className="flex flex-col gap-2">
+            {approvalLink ? (
+              <div className="rounded-md border border-indigo-100 bg-indigo-50 p-3 text-xs text-indigo-700">
+                <p className="font-medium">Approval link ready and copied</p>
+                <p className="mt-1 break-all">{approvalLink}</p>
+                <button
+                  type="button"
+                  onClick={() => navigator.clipboard.writeText(approvalLink)}
+                  className="mt-2 underline"
+                >
+                  Copy again
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => approvalMutation.mutate()}
+                disabled={approvalMutation.isPending}
+                className="self-start rounded border border-indigo-300 px-3 py-1.5 text-sm text-indigo-600 hover:bg-indigo-50 disabled:opacity-40"
+              >
+                {approvalMutation.isPending ? 'Creating link…' : 'Request client approval'}
+              </button>
+            )}
+            {approvalMutation.isError && (
+              <p className="text-xs text-red-600">Could not create an approval link.</p>
+            )}
+          </div>
 
           <Link
             href={`/analytics/posts/${post.id}`}

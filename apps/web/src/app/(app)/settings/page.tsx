@@ -23,6 +23,12 @@ import {
   updateBrandVoice,
   type BrandVoice,
 } from '@/lib/api/brandVoice'
+import {
+  createWorkspace,
+  getWorkspaces,
+  inviteToWorkspace,
+  workspacesKeys,
+} from '@/lib/api/workspaces'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -200,6 +206,37 @@ export default function SettingsPage() {
     onSuccess: (updated) => {
       queryClient.setQueryData(brandVoiceKeys.detail(creatorId!), updated)
       toast({ title: 'Brand voice saved', variant: 'success' })
+    },
+  })
+
+  // ── Workspaces ───────────────────────────────────────────────────────────
+  const { data: workspaces = [], isLoading: workspacesLoading } = useQuery({
+    queryKey: workspacesKeys.all,
+    queryFn: getWorkspaces,
+    enabled: !!creatorId,
+  })
+
+  const [workspaceName, setWorkspaceName] = useState('')
+  const [inviteWorkspaceId, setInviteWorkspaceId] = useState('')
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteRole, setInviteRole] = useState('editor')
+  const [inviteLink, setInviteLink] = useState<string | null>(null)
+
+  const createWorkspaceMutation = useMutation({
+    mutationFn: () => createWorkspace(workspaceName.trim()),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: workspacesKeys.all })
+      setWorkspaceName('')
+      toast({ title: 'Workspace created', variant: 'success' })
+    },
+  })
+
+  const inviteMutation = useMutation({
+    mutationFn: () => inviteToWorkspace(inviteWorkspaceId, inviteEmail.trim(), inviteRole),
+    onSuccess: (invite) => {
+      setInviteLink(`${window.location.origin}/invite/${invite.token}`)
+      setInviteEmail('')
+      toast({ title: 'Invite created', variant: 'success' })
     },
   })
 
@@ -435,6 +472,119 @@ export default function SettingsPage() {
               )}
             </div>
           </form>
+        )}
+      </Section>
+
+      <Section
+        title="Workspaces"
+        description="Collaborate with your team and share posts for client approval."
+      >
+        {workspacesLoading ? (
+          <p className="text-sm text-gray-500">Loading…</p>
+        ) : (
+          <div className="flex flex-col gap-4">
+            {workspaces.length > 0 && (
+              <ul className="flex flex-col gap-2">
+                {workspaces.map((workspace) => (
+                  <li
+                    key={workspace.id}
+                    className="flex items-center justify-between gap-3 rounded-md border border-gray-200 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-gray-900">
+                        {workspace.name}
+                      </p>
+                      <p className="text-xs capitalize text-gray-500">
+                        {workspace.member_count} member{workspace.member_count === 1 ? '' : 's'} ·{' '}
+                        {workspace.role}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setInviteWorkspaceId(workspace.id)
+                        setInviteLink(null)
+                      }}
+                    >
+                      Invite
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                createWorkspaceMutation.mutate()
+              }}
+              className="flex flex-col gap-2 sm:flex-row"
+            >
+              <Input
+                value={workspaceName}
+                onChange={(e) => setWorkspaceName(e.target.value)}
+                placeholder="New workspace name"
+                maxLength={80}
+                className="flex-1"
+                aria-label="New workspace name"
+              />
+              <Button
+                type="submit"
+                disabled={!workspaceName.trim() || createWorkspaceMutation.isPending}
+              >
+                Create workspace
+              </Button>
+            </form>
+
+            {inviteWorkspaceId && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  inviteMutation.mutate()
+                }}
+                className="flex flex-col gap-2 rounded-md border border-indigo-100 bg-indigo-50/50 p-3"
+              >
+                <p className="text-sm font-medium text-gray-900">Invite to workspace</p>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    type="email"
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="teammate@example.com"
+                    className="flex-1"
+                    aria-label="Invite email"
+                  />
+                  <Select
+                    containerClassName="w-full sm:w-32"
+                    value={inviteRole}
+                    onChange={(e) => setInviteRole(e.target.value)}
+                    aria-label="Invite role"
+                  >
+                    <option value="admin">Admin</option>
+                    <option value="editor">Editor</option>
+                    <option value="viewer">Viewer</option>
+                  </Select>
+                  <Button type="submit" disabled={!inviteEmail.trim() || inviteMutation.isPending}>
+                    Send invite
+                  </Button>
+                </div>
+                {inviteLink && (
+                  <div className="flex items-center gap-2 rounded-md bg-white px-3 py-2 text-xs text-gray-600">
+                    <span className="truncate">{inviteLink}</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => navigator.clipboard.writeText(inviteLink)}
+                    >
+                      Copy
+                    </Button>
+                  </div>
+                )}
+              </form>
+            )}
+          </div>
         )}
       </Section>
 
