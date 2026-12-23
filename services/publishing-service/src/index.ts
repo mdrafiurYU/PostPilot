@@ -17,6 +17,10 @@ import {
   getChannelById,
   insertBatch,
   getBatchById,
+  insertAbTest,
+  getAbTestById,
+  getAbTestsByCreator,
+  setAbTestWinner,
   pingDatabase,
   closePool,
 } from './db.js'
@@ -36,8 +40,18 @@ app.use(requestIdMiddleware(logger))
 // ─── POST /posts — create a scheduled post ─────────────────────────────────
 
 app.post('/posts', async (req: Request, res: Response) => {
-  const { creator_id, channel_id, scheduled_at, asset_id, clip_id, caption_id, caption, batch_id } =
-    req.body as Record<string, unknown>
+  const {
+    creator_id,
+    channel_id,
+    scheduled_at,
+    asset_id,
+    clip_id,
+    caption_id,
+    caption,
+    batch_id,
+    ab_test_id,
+    variant_label,
+  } = req.body as Record<string, unknown>
 
   // The gateway forwards the authenticated creator id; body is a fallback for
   // direct/internal calls.
@@ -106,6 +120,8 @@ app.post('/posts', async (req: Request, res: Response) => {
     clip_id: typeof clip_id === 'string' ? clip_id : undefined,
     caption_id: resolvedCaptionId,
     batch_id: typeof batch_id === 'string' ? batch_id : undefined,
+    ab_test_id: typeof ab_test_id === 'string' ? ab_test_id : undefined,
+    variant_label: typeof variant_label === 'string' ? variant_label : undefined,
     scheduled_at: scheduledDate,
     status: 'scheduled',
     retry_count: 0,
@@ -326,6 +342,64 @@ async function initializeMessageBus(): Promise<void> {
 
 // ─── Readiness check ─────────────────────────────────────────────────────
 // Verifies the service can reach its database (Cloud Run readiness probe).
+// ─── A/B tests ──────────────────────────────────────────────────────────────
+
+app.post('/ab-tests', async (req: Request, res: Response) => {
+  const headerCreatorId = req.headers['x-creator-id']
+  const { creator_id, name } = req.body as Record<string, unknown>
+  const creatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : creator_id
+
+  if (typeof creatorId !== 'string' || !creatorId) {
+    return res.status(422).json({ error: 'creator_id is required' })
+  }
+  if (typeof name !== 'string' || !name.trim()) {
+    return res.status(422).json({ error: 'name is required' })
+  }
+
+  const test = await insertAbTest({ creatorId, name: name.trim() })
+  return res.status(201).json(test)
+})
+
+app.get('/ab-tests', async (req: Request, res: Response) => {
+  const headerCreatorId = req.headers['x-creator-id']
+  const queryCreatorId = (req.query as Record<string, string | undefined>).creator_id
+  const creatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : queryCreatorId
+
+  if (!creatorId) return res.status(422).json({ error: 'creator_id is required' })
+  return res.status(200).json(await getAbTestsByCreator(creatorId))
+})
+
+app.get('/ab-tests/:id', async (req: Request, res: Response) => {
+  const test = await getAbTestById(req.params.id)
+  if (!test) return res.status(404).json({ error: 'A/B test not found' })
+
+  const headerCreatorId = req.headers['x-creator-id']
+  if (typeof headerCreatorId === 'string' && headerCreatorId && test.creator_id !== headerCreatorId) {
+    return res.status(403).json({ error: 'Forbidden' })
+  }
+  return res.status(200).json(test)
+})
+
+app.patch('/ab-tests/:id', async (req: Request, res: Response) => {
+  const test = await getAbTestById(req.params.id)
+  if (!test) return res.status(404).json({ error: 'A/B test not found' })
+
+  const headerCreatorId = req.headers['x-creator-id']
+  if (typeof headerCreatorId === 'string' && headerCreatorId && test.creator_id !== headerCreatorId) {
+    return res.status(403).json({ error: 'Forbidden' })
+  }
+
+  const { winner_variant } = req.body as Record<string, unknown>
+  if (typeof winner_variant !== 'string' || !winner_variant) {
+    return res.status(422).json({ error: 'winner_variant is required' })
+  }
+
+  await setAbTestWinner(req.params.id, winner_variant)
+  return res.status(200).json({ ok: true })
+})
+
 app.get('/ready', async (_req: Request, res: Response) => {
   try {
     await pingDatabase()

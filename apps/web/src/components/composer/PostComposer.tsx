@@ -9,6 +9,7 @@ import { Check, CheckCircle2 } from 'lucide-react'
 import { getAssets, assetsKeys } from '@/lib/api/assets'
 import { getChannels, channelsKeys } from '@/lib/api/channels'
 import { createPost } from '@/lib/api/posts'
+import { createAbTest } from '@/lib/api/abTests'
 import { validateScheduledAt, appendHashtag } from '@/lib/validation'
 import { CaptionEditor } from './CaptionEditor'
 import { Badge } from '@/components/ui/badge'
@@ -44,6 +45,9 @@ export function PostComposer() {
   const [scheduleError, setScheduleError] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
+  const [abEnabled, setAbEnabled] = useState(false)
+  const [variantBCaption, setVariantBCaption] = useState('')
+  const [createdAbTest, setCreatedAbTest] = useState(false)
   const restoredDraft = useRef(false)
 
   const queryClient = useQueryClient()
@@ -90,11 +94,16 @@ export function PostComposer() {
     if (!raw) return
 
     try {
-      const draft = JSON.parse(raw) as Partial<PostFormValues>
+      const draft = JSON.parse(raw) as Partial<PostFormValues> & {
+        abEnabled?: boolean
+        variantBCaption?: string
+      }
       if (draft.assetId) setValue('assetId', draft.assetId)
       if (draft.channelId) setValue('channelId', draft.channelId)
       if (draft.caption) setValue('caption', draft.caption)
       if (draft.scheduledAt) setValue('scheduledAt', draft.scheduledAt)
+      if (draft.abEnabled) setAbEnabled(true)
+      if (draft.variantBCaption) setVariantBCaption(draft.variantBCaption)
       toast({ title: 'Draft restored', variant: 'info' })
     } catch {
       window.localStorage.removeItem(DRAFT_KEY)
@@ -107,11 +116,18 @@ export function PostComposer() {
     const timer = setTimeout(() => {
       window.localStorage.setItem(
         DRAFT_KEY,
-        JSON.stringify({ assetId, channelId: selectedChannelId, caption: captionValue, scheduledAt }),
+        JSON.stringify({
+          assetId,
+          channelId: selectedChannelId,
+          caption: captionValue,
+          scheduledAt,
+          abEnabled,
+          variantBCaption,
+        }),
       )
     }, 500)
     return () => clearTimeout(timer)
-  }, [assetId, selectedChannelId, captionValue, scheduledAt, success])
+  }, [assetId, selectedChannelId, captionValue, scheduledAt, abEnabled, variantBCaption, success])
 
   function handleScheduledAtChange(value: string) {
     setValue('scheduledAt', value)
@@ -147,17 +163,40 @@ export function PostComposer() {
       return
     }
     try {
-      await createPost({
+      const scheduledAt = data.scheduledAt ? new Date(data.scheduledAt) : undefined
+      const base = {
         creator_id: creatorId,
         asset_id: data.assetId || undefined,
         channel_id: data.channelId,
-        caption: data.caption,
-        scheduled_at: data.scheduledAt ? new Date(data.scheduledAt) : undefined,
-      })
+        scheduled_at: scheduledAt,
+      }
+
+      if (abEnabled) {
+        if (!variantBCaption.trim()) {
+          setSubmitError('Add a second caption for the A/B test.')
+          return
+        }
+        const test = await createAbTest(`Caption test ${new Date().toLocaleDateString()}`)
+        await createPost({ ...base, caption: data.caption, ab_test_id: test.id, variant_label: 'A' })
+        await createPost({
+          ...base,
+          caption: variantBCaption,
+          ab_test_id: test.id,
+          variant_label: 'B',
+          scheduled_at: scheduledAt
+            ? new Date(scheduledAt.getTime() + 60 * 60 * 1000)
+            : undefined,
+        })
+        setCreatedAbTest(true)
+        toast({ title: 'A/B test scheduled', variant: 'success' })
+      } else {
+        await createPost({ ...base, caption: data.caption })
+        toast({ title: 'Post scheduled', variant: 'success' })
+      }
+
       await queryClient.invalidateQueries({ queryKey: ['posts'] })
       window.localStorage.removeItem(DRAFT_KEY)
       setSuccess(true)
-      toast({ title: 'Post scheduled', variant: 'success' })
     } catch (err: unknown) {
       setSubmitError(err instanceof Error ? err.message : 'Failed to schedule post.')
     }
@@ -169,9 +208,13 @@ export function PostComposer() {
         <div className="flex items-start gap-3">
           <CheckCircle2 className="h-6 w-6 shrink-0 text-green-600" />
           <div>
-            <h2 className="text-base font-semibold text-gray-900">Post scheduled</h2>
+            <h2 className="text-base font-semibold text-gray-900">
+              {createdAbTest ? 'A/B test scheduled' : 'Post scheduled'}
+            </h2>
             <p className="mt-1 text-sm text-gray-500">
-              Your post is queued and will publish at the scheduled time.
+              {createdAbTest
+                ? 'Variant A and variant B are queued an hour apart. Compare them in Analytics.'
+                : 'Your post is queued and will publish at the scheduled time.'}
             </p>
           </div>
         </div>
@@ -185,6 +228,9 @@ export function PostComposer() {
               setStep(1)
               setScheduleError(null)
               setSuccess(false)
+              setAbEnabled(false)
+              setVariantBCaption('')
+              setCreatedAbTest(false)
             }}
           >
             Create another
@@ -301,6 +347,30 @@ export function PostComposer() {
                 onChange={(val) => setValue('caption', val)}
                 platform={selectedChannel?.platform}
               />
+            </div>
+
+            <div className="rounded-lg border border-gray-200 p-3">
+              <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={abEnabled}
+                  onChange={(e) => setAbEnabled(e.target.checked)}
+                  className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                A/B test this caption
+              </label>
+              <p className="mt-1 text-xs text-gray-500">
+                Variant B is scheduled one hour after variant A.
+              </p>
+              {abEnabled && (
+                <div className="mt-3">
+                  <CaptionEditor
+                    value={variantBCaption}
+                    onChange={setVariantBCaption}
+                    platform={selectedChannel?.platform}
+                  />
+                </div>
+              )}
             </div>
 
             {selectedChannel && (

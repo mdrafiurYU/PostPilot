@@ -21,6 +21,7 @@ import {
   getMetricsByCreatorAndRange,
   getPublishedPostsByCreator,
   getInsightByPostId,
+  getAbTestVariantMetrics,
   insertPostMetrics,
   pingDatabase,
   closePool,
@@ -142,6 +143,36 @@ app.get('/analytics/performance-memory', async (req: Request, res: Response) => 
     logger.error({ err }, 'performance memory request failed')
     return res.status(503).json({ error: 'Performance memory is unavailable right now.' })
   }
+})
+
+// ─── GET /analytics/ab-tests/:id ─────────────────────────────────────────────
+
+app.get('/analytics/ab-tests/:id', async (req: Request, res: Response) => {
+  const headerCreatorId = req.headers['x-creator-id']
+  const queryCreatorId = (req.query as Record<string, string | undefined>).creator_id
+  const creatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : queryCreatorId
+
+  if (!creatorId) return res.status(422).json({ error: 'creator_id is required' })
+
+  const variants = await getAbTestVariantMetrics(creatorId, req.params.id)
+  if (variants.length === 0) {
+    return res.status(404).json({ error: 'No variants found for this A/B test' })
+  }
+
+  const winner = variants.reduce((best, variant) => {
+    const score = variant.engagement_rate ?? 0
+    const bestScore = best.engagement_rate ?? 0
+    if (score > bestScore) return variant
+    if (score === bestScore && (variant.views ?? 0) > (best.views ?? 0)) return variant
+    return best
+  })
+
+  return res.status(200).json({
+    ab_test_id: req.params.id,
+    variants,
+    winner_variant: winner.variant_label,
+  })
 })
 
 // ─── POST /analytics/copilot — analytics assistant ───────────────────────────

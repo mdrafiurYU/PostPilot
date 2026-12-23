@@ -28,6 +28,20 @@ vi.mock('@/lib/api/analytics', () => ({
   getDashboard: vi.fn(),
 }))
 
+vi.mock('@/lib/api/abTests', () => ({
+  abTestsKeys: {
+    all: ['ab-tests'],
+    results: (id: string) => ['ab-tests', id, 'results'],
+  },
+  getAbTests: vi.fn(async () => []),
+  getAbTestResults: vi.fn(),
+}))
+
+vi.mock('@/lib/api/targeting', () => ({
+  targetingKeys: { trends: (platform: string, category: string) => ['trends', platform, category] },
+  getTrends: vi.fn(async () => []),
+}))
+
 vi.mock('@/lib/api/performanceMemory', () => ({
   performanceMemoryKeys: { detail: (creatorId: string) => ['performance-memory', creatorId] },
   getPerformanceMemory: vi.fn(async () => ({

@@ -14,6 +14,8 @@ function rowToPost(row: Record<string, unknown>): Post {
     clip_id: row.clip_id as string | undefined,
     caption_id: row.caption_id as string | undefined,
     batch_id: row.batch_id as string | undefined,
+    ab_test_id: row.ab_test_id as string | undefined,
+    variant_label: row.variant_label as string | undefined,
     scheduled_at: row.scheduled_at as Date,
     published_at: row.published_at as Date | undefined,
     platform_post_id: row.platform_post_id as string | undefined,
@@ -60,9 +62,10 @@ export async function insertPost(post: Post): Promise<Post> {
   const result = await pool.query(
     `INSERT INTO posts
       (id, creator_id, channel_id, asset_id, clip_id, caption_id, batch_id,
+       ab_test_id, variant_label,
        scheduled_at, published_at, platform_post_id, status, retry_count, next_retry_at,
        last_error, created_at, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
      RETURNING *`,
     [
       post.id,
@@ -72,6 +75,8 @@ export async function insertPost(post: Post): Promise<Post> {
       post.clip_id ?? null,
       post.caption_id ?? null,
       post.batch_id ?? null,
+      post.ab_test_id ?? null,
+      post.variant_label ?? null,
       post.scheduled_at,
       post.published_at ?? null,
       post.platform_post_id ?? null,
@@ -300,6 +305,61 @@ export async function incrementChannelPostCount(channelId: string): Promise<void
   await pool.query(
     'UPDATE channels SET post_count = post_count + 1, updated_at = NOW() WHERE id = $1',
     [channelId],
+  )
+}
+
+// ─── A/B tests ──────────────────────────────────────────────────────────────
+
+export interface AbTest {
+  id: string
+  creator_id: string
+  name: string
+  status: string
+  winner_variant?: string
+  created_at: Date
+  updated_at: Date
+}
+
+function rowToAbTest(row: Record<string, unknown>): AbTest {
+  return {
+    id: row.id as string,
+    creator_id: row.creator_id as string,
+    name: row.name as string,
+    status: row.status as string,
+    winner_variant: (row.winner_variant as string | undefined) ?? undefined,
+    created_at: row.created_at as Date,
+    updated_at: row.updated_at as Date,
+  }
+}
+
+export async function insertAbTest(input: {
+  creatorId: string
+  name: string
+}): Promise<AbTest> {
+  const result = await pool.query(
+    'INSERT INTO ab_tests (creator_id, name) VALUES ($1,$2) RETURNING *',
+    [input.creatorId, input.name],
+  )
+  return rowToAbTest(result.rows[0])
+}
+
+export async function getAbTestById(id: string): Promise<AbTest | null> {
+  const result = await pool.query('SELECT * FROM ab_tests WHERE id = $1', [id])
+  return result.rows[0] ? rowToAbTest(result.rows[0]) : null
+}
+
+export async function getAbTestsByCreator(creatorId: string): Promise<AbTest[]> {
+  const result = await pool.query(
+    'SELECT * FROM ab_tests WHERE creator_id = $1 ORDER BY created_at DESC',
+    [creatorId],
+  )
+  return result.rows.map(rowToAbTest)
+}
+
+export async function setAbTestWinner(id: string, winner: string): Promise<void> {
+  await pool.query(
+    "UPDATE ab_tests SET winner_variant = $2, status = 'completed', updated_at = now() WHERE id = $1",
+    [id, winner],
   )
 }
 

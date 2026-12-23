@@ -550,6 +550,49 @@ function rowToAutopilotItem(row: Record<string, unknown>): AutopilotItem {
   }
 }
 
+// ─── A/B test metrics ───────────────────────────────────────────────────────
+
+export interface AbVariantMetrics {
+  variant_label: string | null
+  post_count: number
+  views: number | null
+  likes: number | null
+  comments: number | null
+  shares: number | null
+  engagement_rate: number | null
+}
+
+export async function getAbTestVariantMetrics(
+  creatorId: string,
+  abTestId: string,
+): Promise<AbVariantMetrics[]> {
+  const result = await pool.query(
+    `SELECT p.variant_label,
+            count(DISTINCT p.id) AS post_count,
+            sum(pm.views) AS views,
+            sum(pm.likes) AS likes,
+            sum(pm.comments) AS comments,
+            sum(pm.shares) AS shares,
+            avg(pm.engagement_rate) AS engagement_rate
+     FROM posts p
+     LEFT JOIN post_metrics pm ON pm.post_id = p.id
+     WHERE p.ab_test_id = $1 AND p.creator_id = $2
+     GROUP BY p.variant_label
+     ORDER BY p.variant_label`,
+    [abTestId, creatorId],
+  )
+
+  return result.rows.map((row) => ({
+    variant_label: (row.variant_label as string | null) ?? null,
+    post_count: Number(row.post_count),
+    views: row.views != null ? Number(row.views) : null,
+    likes: row.likes != null ? Number(row.likes) : null,
+    comments: row.comments != null ? Number(row.comments) : null,
+    shares: row.shares != null ? Number(row.shares) : null,
+    engagement_rate: row.engagement_rate != null ? Number(row.engagement_rate) : null,
+  }))
+}
+
 // ─── Health / shutdown helpers ──────────────────────────────────────────────
 
 /** Readiness probe: verifies the database connection works. */

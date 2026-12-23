@@ -117,6 +117,8 @@ export interface Post {
   clip_id?: string
   caption_id?: string
   batch_id?: string
+  ab_test_id?: string
+  variant_label?: string
   scheduled_at: Date
   published_at?: Date
   platform_post_id?: string

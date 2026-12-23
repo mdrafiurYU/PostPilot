@@ -10,6 +10,8 @@ import { formatMetric } from '@/lib/validation'
 import MetricCard from '@/components/analytics/MetricCard'
 import { CopilotPanel } from '@/components/analytics/CopilotPanel'
 import { PerformanceMemoryCard } from '@/components/analytics/PerformanceMemoryCard'
+import { TrendRadarCard } from '@/components/analytics/TrendRadarCard'
+import { AbTestCard } from '@/components/analytics/AbTestCard'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -131,6 +133,10 @@ export default function AnalyticsPage() {
       <CopilotPanel rangeDays={Number(range.replace('d', ''))} />
 
       <PerformanceMemoryCard />
+
+      <TrendRadarCard />
+
+      <AbTestCard />
 
       {data?.by_platform && data.by_platform.length > 0 && (
         <section className="flex flex-col gap-3">
