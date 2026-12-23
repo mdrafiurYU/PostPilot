@@ -14,6 +14,7 @@ import {
 import type { PostMetrics } from '@postpilot/types'
 import type { ToolDefinition } from '@postpilot/ai'
 import { getPerformanceMemory } from './performanceMemory.js'
+import { callGateway } from './gatewayClient.js'
 
 const VALID_RANGES = [7, 30, 90]
 const DEFAULT_RANGE_DAYS = 30
@@ -337,33 +338,6 @@ export function isWriteTool(name: string): boolean {
 
 export function summarizeWrite(name: string, args: Record<string, unknown>): string {
   return WRITE_TOOLS[name]?.summarize(args) ?? name.replace(/_/g, ' ')
-}
-
-async function callGateway(
-  path: string,
-  method: 'POST' | 'PATCH' | 'DELETE',
-  body: Record<string, unknown> | undefined,
-  authorization: string,
-): Promise<unknown> {
-  const baseUrl = process.env.API_GATEWAY_URL
-  if (!baseUrl) throw new Error('API_GATEWAY_URL is not configured')
-  if (!authorization) throw new Error('Missing user authorization for this action')
-
-  const response = await fetch(`${baseUrl.replace(/\/$/, '')}${path}`, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: authorization,
-    },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(20_000),
-  })
-
-  const text = await response.text()
-  if (!response.ok) {
-    throw new Error(`Action failed (${response.status}): ${text.slice(0, 300)}`)
-  }
-  return text ? JSON.parse(text) : null
 }
 
 export type WriteToolExecutor = (

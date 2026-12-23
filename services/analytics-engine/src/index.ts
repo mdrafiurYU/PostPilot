@@ -13,6 +13,7 @@ import type { PostPublishedEvent } from '@postpilot/events'
 import { handlePostPublished } from './metricIngestion.js'
 import { generateDoMoreLikeThis } from './recommendations.js'
 import { CopilotThreadNotFoundError, resumeCopilot, startCopilot } from './copilot.js'
+import { AutopilotPlanNotFoundError, resumeAutopilot, startAutopilot } from './autopilot.js'
 import { getOrRefreshPerformanceMemory } from './performanceMemory.js'
 import { subscribe, startConsuming, disconnect } from './messageBus.js'
 import {
@@ -213,6 +214,102 @@ app.post('/analytics/copilot/approve', async (req: Request, res: Response) => {
     return res
       .status(503)
       .json({ error: 'The analytics copilot is unavailable right now. Please try again.' })
+  }
+})
+
+// ─── Autopilot ──────────────────────────────────────────────────────────────
+
+function isDateOnly(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  return !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime())
+}
+
+app.post('/analytics/autopilot/plan', async (req: Request, res: Response) => {
+  const headerCreatorId = req.headers['x-creator-id']
+  const bodyCreatorId = (req.body as { creator_id?: string }).creator_id
+  const creatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : bodyCreatorId
+
+  const { goal, cadence_per_week, start_date, end_date, timezone } = req.body as {
+    goal?: string
+    cadence_per_week?: number
+    start_date?: string
+    end_date?: string
+    timezone?: string
+  }
+
+  if (!creatorId) return res.status(422).json({ error: 'creator_id is required' })
+  if (typeof goal !== 'string' || goal.trim().length < 3 || goal.length > 500) {
+    return res.status(422).json({ error: 'goal must be a string of 3-500 characters' })
+  }
+  if (!isDateOnly(start_date) || !isDateOnly(end_date)) {
+    return res.status(422).json({ error: 'start_date and end_date must be YYYY-MM-DD' })
+  }
+  const start = new Date(`${start_date}T00:00:00Z`)
+  const end = new Date(`${end_date}T00:00:00Z`)
+  if (end <= start) {
+    return res.status(422).json({ error: 'end_date must be after start_date' })
+  }
+  if (end.getTime() - Date.now() > 90 * 24 * 60 * 60 * 1000) {
+    return res.status(422).json({ error: 'end_date must be within 90 days' })
+  }
+  const cadence = Number(cadence_per_week ?? 3)
+  if (!Number.isInteger(cadence) || cadence < 1 || cadence > 7) {
+    return res.status(422).json({ error: 'cadence_per_week must be an integer from 1 to 7' })
+  }
+  if (!process.env.OPENROUTER_API_KEY) {
+    return res.status(503).json({ error: 'Autopilot is not configured.' })
+  }
+
+  try {
+    const result = await startAutopilot({
+      creatorId,
+      authorization: req.headers.authorization ?? '',
+      goal: goal.trim(),
+      cadencePerWeek: cadence,
+      startDate: start_date,
+      endDate: end_date,
+      timezone,
+    })
+    return res.status(200).json(result)
+  } catch (err) {
+    logger.error({ err }, 'autopilot plan failed')
+    return res.status(503).json({ error: 'Autopilot is unavailable right now. Please try again.' })
+  }
+})
+
+app.post('/analytics/autopilot/approve', async (req: Request, res: Response) => {
+  const headerCreatorId = req.headers['x-creator-id']
+  const bodyCreatorId = (req.body as { creator_id?: string }).creator_id
+  const creatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : bodyCreatorId
+
+  const { thread_id, plan_id, approved } = req.body as {
+    thread_id?: string
+    plan_id?: string
+    approved?: boolean
+  }
+
+  if (!creatorId) return res.status(422).json({ error: 'creator_id is required' })
+  if (typeof thread_id !== 'string' || typeof plan_id !== 'string' || typeof approved !== 'boolean') {
+    return res.status(422).json({ error: 'thread_id, plan_id and approved are required' })
+  }
+
+  try {
+    const result = await resumeAutopilot({
+      threadId: thread_id,
+      planId: plan_id,
+      creatorId,
+      authorization: req.headers.authorization ?? '',
+      approved,
+    })
+    return res.status(200).json(result)
+  } catch (err) {
+    if (err instanceof AutopilotPlanNotFoundError) {
+      return res.status(404).json({ error: err.message })
+    }
+    logger.error({ err }, 'autopilot approval failed')
+    return res.status(503).json({ error: 'Autopilot is unavailable right now. Please try again.' })
   }
 })
 

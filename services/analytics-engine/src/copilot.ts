@@ -13,7 +13,7 @@ import {
   isInterrupted,
 } from '@langchain/langgraph'
 import type { BaseCheckpointSaver, LangGraphRunnableConfig } from '@langchain/langgraph'
-import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres'
+import { getCheckpointer } from './checkpointer.js'
 import { chatCompletion } from '@postpilot/ai'
 import type { ChatMessage, OpenRouterUsage } from '@postpilot/ai'
 import { createLogger } from '@postpilot/logger'
@@ -310,14 +310,7 @@ let graphPromise: Promise<ReturnType<typeof buildCopilotGraph>> | null = null
 
 function getGraph(): Promise<ReturnType<typeof buildCopilotGraph>> {
   if (!graphPromise) {
-    graphPromise = (async () => {
-      if (!process.env.DATABASE_URL) {
-        throw new Error('DATABASE_URL is required for copilot checkpointing')
-      }
-      const checkpointer = PostgresSaver.fromConnString(process.env.DATABASE_URL)
-      await checkpointer.setup()
-      return buildCopilotGraph({ checkpointer })
-    })()
+    graphPromise = getCheckpointer().then((checkpointer) => buildCopilotGraph({ checkpointer }))
   }
   return graphPromise
 }

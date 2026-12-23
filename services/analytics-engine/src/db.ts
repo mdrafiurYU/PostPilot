@@ -367,6 +367,189 @@ export async function upsertPerformanceProfile(profile: PerformanceProfile): Pro
   )
 }
 
+// ─── Autopilot ──────────────────────────────────────────────────────────────
+
+export interface ReadyAsset {
+  id: string
+  filename: string
+  media_type: 'video' | 'image'
+  created_at: Date
+}
+
+export interface BrandVoiceRow {
+  tone: string
+  description: string | null
+  banned_words: string[]
+  emoji_policy: string
+  example_captions: string[]
+}
+
+export interface AutopilotPlan {
+  id: string
+  creator_id: string
+  thread_id: string
+  goal: string
+  cadence_per_week: number
+  start_date: string
+  end_date: string
+  status: string
+  created_at: Date
+}
+
+export interface AutopilotItem {
+  id: string
+  plan_id: string
+  scheduled_at: Date
+  channel_id: string | null
+  asset_id: string | null
+  caption: string
+  status: string
+  post_id: string | null
+}
+
+export async function getReadyAssetsByCreator(creatorId: string): Promise<ReadyAsset[]> {
+  const result = await pool.query(
+    `SELECT id, filename, media_type, created_at
+     FROM assets
+     WHERE creator_id = $1 AND status = 'ready' AND deleted_at IS NULL
+     ORDER BY created_at DESC
+     LIMIT 50`,
+    [creatorId],
+  )
+  return result.rows.map((row) => ({
+    id: row.id as string,
+    filename: row.filename as string,
+    media_type: row.media_type as 'video' | 'image',
+    created_at: row.created_at as Date,
+  }))
+}
+
+export async function getBrandVoiceForCreator(creatorId: string): Promise<BrandVoiceRow | null> {
+  const result = await pool.query(
+    `SELECT tone, description, banned_words, emoji_policy, example_captions
+     FROM brand_voices WHERE creator_id = $1`,
+    [creatorId],
+  )
+  const row = result.rows[0]
+  if (!row) return null
+  return {
+    tone: row.tone as string,
+    description: (row.description as string | null) ?? null,
+    banned_words: (row.banned_words as string[]) ?? [],
+    emoji_policy: row.emoji_policy as string,
+    example_captions: (row.example_captions as string[]) ?? [],
+  }
+}
+
+export async function insertAutopilotPlan(input: {
+  creatorId: string
+  threadId: string
+  goal: string
+  cadencePerWeek: number
+  startDate: string
+  endDate: string
+}): Promise<string> {
+  const result = await pool.query(
+    `INSERT INTO autopilot_plans
+       (creator_id, thread_id, goal, cadence_per_week, start_date, end_date, status)
+     VALUES ($1,$2,$3,$4,$5,$6,'awaiting_approval')
+     RETURNING id`,
+    [
+      input.creatorId,
+      input.threadId,
+      input.goal,
+      input.cadencePerWeek,
+      input.startDate,
+      input.endDate,
+    ],
+  )
+  return result.rows[0].id as string
+}
+
+export async function updateAutopilotPlanStatus(planId: string, status: string): Promise<void> {
+  await pool.query(
+    'UPDATE autopilot_plans SET status = $2, updated_at = now() WHERE id = $1',
+    [planId, status],
+  )
+}
+
+export async function insertAutopilotItems(
+  planId: string,
+  items: Array<{
+    scheduled_at: Date
+    channel_id: string | null
+    asset_id: string | null
+    caption: string
+  }>,
+): Promise<AutopilotItem[]> {
+  const inserted: AutopilotItem[] = []
+  for (const item of items) {
+    const result = await pool.query(
+      `INSERT INTO autopilot_items
+         (plan_id, scheduled_at, channel_id, asset_id, caption, status)
+       VALUES ($1,$2,$3,$4,$5,'proposed')
+       RETURNING *`,
+      [planId, item.scheduled_at, item.channel_id, item.asset_id, item.caption],
+    )
+    inserted.push(rowToAutopilotItem(result.rows[0]))
+  }
+  return inserted
+}
+
+export async function updateAutopilotItem(
+  itemId: string,
+  input: { status: string; postId?: string | null },
+): Promise<void> {
+  await pool.query(
+    'UPDATE autopilot_items SET status = $2, post_id = COALESCE($3, post_id) WHERE id = $1',
+    [itemId, input.status, input.postId ?? null],
+  )
+}
+
+export async function getAutopilotPlan(
+  planId: string,
+  creatorId: string,
+): Promise<AutopilotPlan | null> {
+  const result = await pool.query(
+    'SELECT * FROM autopilot_plans WHERE id = $1 AND creator_id = $2',
+    [planId, creatorId],
+  )
+  if (result.rows.length === 0) return null
+  const row = result.rows[0]
+  return {
+    id: row.id as string,
+    creator_id: row.creator_id as string,
+    thread_id: row.thread_id as string,
+    goal: row.goal as string,
+    cadence_per_week: Number(row.cadence_per_week),
+    start_date: String(row.start_date),
+    end_date: String(row.end_date),
+    status: row.status as string,
+    created_at: row.created_at as Date,
+  }
+}
+
+export async function getAutopilotItems(planId: string): Promise<AutopilotItem[]> {
+  const result = await pool.query(
+    'SELECT * FROM autopilot_items WHERE plan_id = $1 ORDER BY scheduled_at ASC',
+    [planId],
+  )
+  return result.rows.map(rowToAutopilotItem)
+}
+
+function rowToAutopilotItem(row: Record<string, unknown>): AutopilotItem {
+  return {
+    id: row.id as string,
+    plan_id: row.plan_id as string,
+    scheduled_at: row.scheduled_at as Date,
+    channel_id: (row.channel_id as string | null) ?? null,
+    asset_id: (row.asset_id as string | null) ?? null,
+    caption: row.caption as string,
+    status: row.status as string,
+    post_id: (row.post_id as string | null) ?? null,
+  }
+}
+
 // ─── Health / shutdown helpers ──────────────────────────────────────────────
 
 /** Readiness probe: verifies the database connection works. */
