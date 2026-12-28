@@ -8,6 +8,7 @@ import type {
   AssetAdaptedEvent,
   PostPublishedEvent,
   PostFailedEvent,
+  ApprovalRespondedEvent,
   AssetQualityShortfallEvent,
   ChannelTokenExpiredEvent,
 } from '@postpilot/events'
@@ -119,6 +120,29 @@ export async function handlePostFailed(event: PostFailedEvent, creatorId: string
     'Post failed to publish',
     `Your post could not be published. Reason: ${error}. You can reschedule it from the dashboard.`,
     { postId, error },
+  )
+}
+
+/**
+ * approval.responded — a client approved a post or requested changes.
+ * Delivery: in-app
+ */
+export async function handleApprovalResponded(
+  event: ApprovalRespondedEvent,
+  creatorId: string = event.payload.creatorId,
+): Promise<void> {
+  const { approvalId, postId, title, status, feedback } = event.payload
+  const approved = status === 'approved'
+  const feedbackSuffix = feedback ? ` Feedback: ${feedback}` : ''
+  await deliver(
+    creatorId,
+    'approval_responded',
+    ['in_app'],
+    approved ? 'Client approved your post' : 'Client requested changes',
+    approved
+      ? `Your client approved "${title}".${feedbackSuffix}`
+      : `Your client requested changes to "${title}".${feedbackSuffix}`,
+    { approvalId, postId, status, feedback },
   )
 }
 

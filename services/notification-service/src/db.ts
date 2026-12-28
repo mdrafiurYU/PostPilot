@@ -10,6 +10,7 @@ export type NotificationType =
   | 'post_failed'
   | 'quality_shortfall'
   | 'reauth_required'
+  | 'approval_responded'
 export type NotificationChannel = 'in_app' | 'push' | 'email'
 
 export interface NotificationPreferences {

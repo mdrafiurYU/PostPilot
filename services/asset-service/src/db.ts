@@ -190,6 +190,53 @@ export async function getClipsByAssetId(assetId: string): Promise<Clip[]> {
   })
 }
 
+// ─── Public approval media ──────────────────────────────────────────────────
+
+export interface ApprovalMedia {
+  filename: string
+  media_type: 'video' | 'image'
+  format: string
+  s3_key: string
+  clip_id: string | null
+}
+
+/**
+ * Resolve the media attached to an approval request by its capability token.
+ * The approval can point at a post (optionally using one of its clips) or at
+ * an asset directly.
+ */
+export async function getApprovalMediaByToken(token: string): Promise<ApprovalMedia | null> {
+  const result = await pool.query(
+    `SELECT a.filename,
+            a.media_type,
+            a.format,
+            COALESCE(cl.s3_key, a.s3_key) AS s3_key,
+            p.clip_id AS clip_id
+     FROM approval_requests ar
+     LEFT JOIN posts p ON ar.resource_type = 'post' AND p.id = ar.resource_id
+     LEFT JOIN clips cl ON cl.id = p.clip_id
+     JOIN assets a
+       ON a.id = COALESCE(
+         p.asset_id,
+         cl.asset_id,
+         CASE WHEN ar.resource_type = 'asset' THEN ar.resource_id END
+       )
+      AND a.deleted_at IS NULL
+     WHERE ar.token = $1 AND ar.status <> 'withdrawn'
+     LIMIT 1`,
+    [token],
+  )
+  const row = result.rows[0]
+  if (!row) return null
+  return {
+    filename: row.filename as string,
+    media_type: row.media_type as 'video' | 'image',
+    format: row.format as string,
+    s3_key: row.s3_key as string,
+    clip_id: (row.clip_id as string | null) ?? null,
+  }
+}
+
 // ─── Health / shutdown helpers ──────────────────────────────────────────────
 
 /** Readiness probe: verifies the database connection works. */

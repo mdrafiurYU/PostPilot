@@ -912,6 +912,10 @@
             "nullable": true,
             "type": "string"
           },
+          "caption": {
+            "nullable": true,
+            "type": "string"
+          },
           "batch_id": {
             "nullable": true,
             "type": "string"
@@ -1119,6 +1123,10 @@
               "type": "string"
             },
             "caption_id": {
+              "nullable": true,
+              "type": "string"
+            },
+            "caption": {
               "nullable": true,
               "type": "string"
             },

@@ -16,12 +16,12 @@ import { TOPICS } from '@postpilot/events'
 // ─── 1. Queue configuration ──────────────────────────────────────────────────
 
 describe('Queue configuration', () => {
-  it('defines exactly 10 pipeline queues', () => {
-    expect(QUEUE_CONFIGS).toHaveLength(10)
+  it('defines exactly 11 pipeline queues', () => {
+    expect(QUEUE_CONFIGS).toHaveLength(11)
   })
 
-  it('defines exactly 10 DLQ queues', () => {
-    expect(DLQ_CONFIGS).toHaveLength(10)
+  it('defines exactly 11 DLQ queues', () => {
+    expect(DLQ_CONFIGS).toHaveLength(11)
   })
 
   it('every pipeline queue has a corresponding DLQ queue', () => {
@@ -42,6 +42,7 @@ describe('Queue configuration', () => {
     expect(topicNames).toContain(TOPICS.POST_SCHEDULED)
     expect(topicNames).toContain(TOPICS.POST_PUBLISHED)
     expect(topicNames).toContain(TOPICS.POST_FAILED)
+    expect(topicNames).toContain(TOPICS.APPROVAL_RESPONDED)
     expect(topicNames).toContain(TOPICS.CHANNEL_TOKEN_EXPIRED)
   })
 

@@ -119,6 +119,7 @@ export interface Post {
   batch_id?: string
   ab_test_id?: string
   variant_label?: string
+  caption?: string
   scheduled_at: Date
   published_at?: Date
   platform_post_id?: string
@@ -197,8 +198,9 @@ export type NotificationType =
   | 'post_failed'
   | 'token_expired'
   | 'quality_shortfall'
+  | 'approval_responded'
 
-export type NotificationResourceType = 'asset' | 'post' | 'channel'
+export type NotificationResourceType = 'asset' | 'post' | 'channel' | 'approval'
 
 export interface NotificationMessage {
   id: string

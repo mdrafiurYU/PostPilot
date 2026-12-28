@@ -157,6 +157,7 @@ export const PostSchema = z.object({
   asset_id: z.string().nullish(),
   clip_id: z.string().nullish(),
   caption_id: z.string().nullish(),
+  caption: z.string().nullish(),
   batch_id: z.string().nullish(),
   scheduled_at: DateLikeSchema,
   published_at: DateLikeSchema.nullish(),

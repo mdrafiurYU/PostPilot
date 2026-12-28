@@ -82,6 +82,61 @@ describe.skipIf(!hasDb)('publishing-service db (real Postgres)', () => {
     await cleanup(creator)
   })
 
+  it('holds posts with a pending approval and releases them once approved', async () => {
+    const { insertPost, claimScheduledPostsDue } = await import('./db.js')
+    const { creator, channel } = await seedCreatorAndChannel()
+    const post = await insertPost(makePost(creator, channel))
+
+    const approvalId = crypto.randomUUID()
+    await seedPool.query(
+      `INSERT INTO approval_requests
+         (id, creator_id, resource_type, resource_id, title, status, token)
+       VALUES ($1, $2, 'post', $3, 'Post approval', 'pending', $4)`,
+      [approvalId, creator, post.id, crypto.randomUUID()],
+    )
+
+    const cutoff = new Date(Date.now() + 60_000)
+    expect(await claimScheduledPostsDue(cutoff)).toHaveLength(0)
+
+    await seedPool.query(`UPDATE approval_requests SET status = 'approved' WHERE id = $1`, [
+      approvalId,
+    ])
+    const claimed = await claimScheduledPostsDue(cutoff)
+    expect(claimed).toHaveLength(1)
+    expect(claimed[0].id).toBe(post.id)
+
+    await cleanup(creator)
+  })
+
+  it('holds posts when changes are requested and allows them again after withdrawal', async () => {
+    const { insertPost, claimScheduledPostsDue } = await import('./db.js')
+    const { creator, channel } = await seedCreatorAndChannel()
+    const post = await insertPost(makePost(creator, channel))
+
+    await seedPool.query(
+      `INSERT INTO approval_requests
+         (creator_id, resource_type, resource_id, title, status, token)
+       VALUES ($1, 'post', $2, 'Post approval', 'approved', $3)`,
+      [creator, post.id, crypto.randomUUID()],
+    )
+    const latest = crypto.randomUUID()
+    await seedPool.query(
+      `INSERT INTO approval_requests
+         (id, creator_id, resource_type, resource_id, title, status, token, feedback)
+       VALUES ($1, $2, 'post', $3, 'Post approval', 'changes_requested', $4, 'Tighten the hook')`,
+      [latest, creator, post.id, crypto.randomUUID()],
+    )
+
+    const cutoff = new Date(Date.now() + 60_000)
+    expect(await claimScheduledPostsDue(cutoff)).toHaveLength(0)
+
+    await seedPool.query(`UPDATE approval_requests SET status = 'withdrawn' WHERE id = $1`, [latest])
+    const claimed = await claimScheduledPostsDue(cutoff)
+    expect(claimed).toHaveLength(1)
+
+    await cleanup(creator)
+  })
+
   it('does not claim posts whose retry time has not passed', async () => {
     const { insertPost, claimScheduledPostsDue } = await import('./db.js')
     const { creator, channel } = await seedCreatorAndChannel()

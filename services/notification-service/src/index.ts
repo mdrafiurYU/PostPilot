@@ -24,6 +24,7 @@ import {
   handleAssetAdapted,
   handlePostPublished,
   handlePostFailed,
+  handleApprovalResponded,
   handleQualityShortfall,
   handleTokenExpired,
 } from './notificationRouter.js'
@@ -32,6 +33,7 @@ import type {
   AssetAdaptedEvent,
   PostPublishedEvent,
   PostFailedEvent,
+  ApprovalRespondedEvent,
   AssetQualityShortfallEvent,
   ChannelTokenExpiredEvent,
   PostPilotEvent,
@@ -132,6 +134,7 @@ app.put('/notification-preferences', async (req: Request, res: Response) => {
     'post_failed',
     'quality_shortfall',
     'reauth_required',
+    'approval_responded',
   ])
   const mutedTypes = Array.isArray(body.muted_types)
     ? body.muted_types.filter((t) => VALID_TYPES.has(t))
@@ -178,6 +181,14 @@ app.post('/internal/events', async (req: Request, res: Response) => {
           return res.status(422).json({ error: 'creatorId required for post.failed' })
         await handlePostFailed(event as PostFailedEvent, event.creatorId)
         break
+      case 'approval.responded': {
+        const approvalEvent = event as ApprovalRespondedEvent
+        const creatorId = event.creatorId ?? approvalEvent.payload.creatorId
+        if (!creatorId)
+          return res.status(422).json({ error: 'creatorId required for approval.responded' })
+        await handleApprovalResponded(approvalEvent, creatorId)
+        break
+      }
       case 'asset.quality_shortfall':
         if (!event.creatorId)
           return res.status(422).json({ error: 'creatorId required for asset.quality_shortfall' })
@@ -216,6 +227,10 @@ async function initializeMessageBus(): Promise<void> {
     const creatorId = await getCreatorIdForPost(event.payload.postId)
     if (!creatorId) return
     await handlePostFailed(event, creatorId)
+  })
+
+  subscribe<ApprovalRespondedEvent>('approval.responded', async (event) => {
+    await handleApprovalResponded(event, event.payload.creatorId)
   })
 
   subscribe<AssetQualityShortfallEvent>('asset.quality_shortfall', async (event) => {

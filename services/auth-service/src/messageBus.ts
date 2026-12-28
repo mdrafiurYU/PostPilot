@@ -1,5 +1,5 @@
 // Auth Service message bus
-// Produces: channel.token_expired
+// Produces: channel.token_expired, approval.responded
 
 import { createServiceMessageBus } from '@postpilot/queue'
 

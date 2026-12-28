@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type {
   PostPublishedEvent,
   PostFailedEvent,
+  ApprovalRespondedEvent,
   AssetQualityShortfallEvent,
   ChannelTokenExpiredEvent,
 } from '@postpilot/events'
@@ -47,6 +48,7 @@ import { sendEmail, getCreatorEmail } from './emailProvider.js'
 import {
   handlePostPublished,
   handlePostFailed,
+  handleApprovalResponded,
   handleQualityShortfall,
   handleTokenExpired,
 } from './notificationRouter.js'
@@ -86,6 +88,25 @@ function makeTokenExpiredEvent(): ChannelTokenExpiredEvent {
     occurredAt: new Date().toISOString(),
     type: 'channel.token_expired',
     payload: { channelId: 'ch-1', creatorId: 'creator-1', platform: 'instagram' },
+  }
+}
+
+function makeApprovalRespondedEvent(
+  status: 'approved' | 'changes_requested' = 'approved',
+  feedback: string | null = null,
+): ApprovalRespondedEvent {
+  return {
+    eventId: 'evt-5',
+    occurredAt: new Date().toISOString(),
+    type: 'approval.responded',
+    payload: {
+      approvalId: 'approval-1',
+      creatorId: 'creator-1',
+      postId: 'post-1',
+      title: 'TikTok post approval',
+      status,
+      feedback,
+    },
   }
 }
 
@@ -168,6 +189,47 @@ describe('handleQualityShortfall', () => {
     await handleQualityShortfall(makeQualityShortfallEvent(), 'creator-1')
     expect(sendPushNotification).not.toHaveBeenCalled()
     expect(sendEmail).not.toHaveBeenCalled()
+  })
+})
+
+describe('handleApprovalResponded', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('persists an in-app approval_responded notification', async () => {
+    await handleApprovalResponded(makeApprovalRespondedEvent())
+    expect(insertNotification).toHaveBeenCalledOnce()
+    const call = vi.mocked(insertNotification).mock.calls[0][0]
+    expect(call.type).toBe('approval_responded')
+    expect(call.channel).toBe('in_app')
+    expect(call.creator_id).toBe('creator-1')
+    expect(call.metadata).toMatchObject({ approvalId: 'approval-1', status: 'approved' })
+  })
+
+  it('broadcasts approved notifications and does not send push or email', async () => {
+    await handleApprovalResponded(makeApprovalRespondedEvent('approved'))
+    expect(broadcastInApp).toHaveBeenCalledOnce()
+    const call = vi.mocked(insertNotification).mock.calls[0][0]
+    expect(call.title).toMatch(/approved/i)
+    expect(call.body).toContain('TikTok post approval')
+    expect(sendPushNotification).not.toHaveBeenCalled()
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('includes request-changes feedback in the notification body', async () => {
+    await handleApprovalResponded(
+      makeApprovalRespondedEvent('changes_requested', 'Tighten the hook'),
+    )
+    const call = vi.mocked(insertNotification).mock.calls[0][0]
+    expect(call.title).toMatch(/requested changes/i)
+    expect(call.body).toContain('Tighten the hook')
+  })
+
+  it('uses the creatorId from the event payload by default', async () => {
+    await handleApprovalResponded(makeApprovalRespondedEvent())
+    const call = vi.mocked(insertNotification).mock.calls[0][0]
+    expect(call.creator_id).toBe('creator-1')
   })
 })
 

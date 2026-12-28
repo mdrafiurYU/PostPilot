@@ -111,6 +111,20 @@ export interface PostFailedEvent extends BaseEvent {
   }
 }
 
+// ─── Approval events ───────────────────────────────────────────────────────
+
+export interface ApprovalRespondedEvent extends BaseEvent {
+  type: 'approval.responded'
+  payload: {
+    approvalId: string
+    creatorId: string
+    postId: string | null
+    title: string
+    status: 'approved' | 'changes_requested'
+    feedback: string | null
+  }
+}
+
 // ─── Channel events ────────────────────────────────────────────────────────
 
 export interface ChannelTokenExpiredEvent extends BaseEvent {
@@ -134,6 +148,7 @@ export type PostPilotEvent =
   | PostScheduledEvent
   | PostPublishedEvent
   | PostFailedEvent
+  | ApprovalRespondedEvent
   | ChannelTokenExpiredEvent
 
 // ─── Topic names ───────────────────────────────────────────────────────────
@@ -148,6 +163,7 @@ export const TOPICS = {
   POST_SCHEDULED: 'post.scheduled',
   POST_PUBLISHED: 'post.published',
   POST_FAILED: 'post.failed',
+  APPROVAL_RESPONDED: 'approval.responded',
   CHANNEL_TOKEN_EXPIRED: 'channel.token_expired',
 } as const
 

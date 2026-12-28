@@ -15,6 +15,7 @@ import {
   updateAssetStatus,
   getAdaptationsByAssetId,
   getClipsByAssetId,
+  getApprovalMediaByToken,
   softDeleteAsset,
   pingDatabase,
   closePool,
@@ -241,6 +242,33 @@ app.get('/assets/:id/clips', async (req: Request, res: Response) => {
   )
 
   return res.status(200).json({ clips: withUrls })
+})
+
+// GET /public/media/approvals/:token — public client-approval media preview.
+// The approval token is the capability; only the media tied to that approval
+// is exposed, through a short-lived signed URL.
+app.get('/public/media/approvals/:token', async (req: Request, res: Response) => {
+  const media = await getApprovalMediaByToken(req.params.token)
+  if (!media) {
+    return res.status(404).json({ error: 'Media not found' })
+  }
+
+  try {
+    const url = await generatePresignedDownloadUrl(media.s3_key)
+    res.set('Cache-Control', 'private, no-store')
+    return res.status(200).json({
+      url,
+      media_type: media.media_type,
+      format: media.format,
+      filename: media.filename,
+    })
+  } catch (err) {
+    logger.error(
+      { err: err instanceof Error ? err : new Error(String(err)) },
+      '[asset-service] failed to sign approval media URL',
+    )
+    return res.status(502).json({ error: 'Could not generate media preview' })
+  }
 })
 
 // DELETE /assets/:id — soft-delete asset and all derived GCS objects

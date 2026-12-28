@@ -20,7 +20,10 @@ function toNotificationMessage(n: ServiceNotification): NotificationMessage {
   let resource_type: NotificationMessage['resource_type']
   let resource_id: string | undefined
 
-  if (typeof metadata.postId === 'string') {
+  if (typeof metadata.approvalId === 'string') {
+    resource_type = 'approval'
+    resource_id = metadata.approvalId
+  } else if (typeof metadata.postId === 'string') {
     resource_type = 'post'
     resource_id = metadata.postId
   } else if (typeof metadata.assetId === 'string') {

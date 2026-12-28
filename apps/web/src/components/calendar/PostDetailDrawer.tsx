@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { useMutation } from '@tanstack/react-query'
+import { useSession } from 'next-auth/react'
 import type { Post } from '@/types'
 import { canCancelOrReschedule } from '@/lib/posts'
 import { createApprovalRequest } from '@/lib/api/workspaces'
@@ -34,14 +35,17 @@ export default function PostDetailDrawer({
 }: PostDetailDrawerProps) {
   const [rescheduleDate, setRescheduleDate] = useState('')
   const [approvalLink, setApprovalLink] = useState<string | null>(null)
+  const { data: session } = useSession()
   const { toast } = useToast()
 
   const approvalMutation = useMutation({
     mutationFn: () =>
       createApprovalRequest({
+        workspaceId: session?.workspaceId ?? null,
         resourceType: 'post',
         resourceId: post!.id,
         title: post!.channel ? `${post!.channel.platform} post approval` : 'Post approval',
+        caption: post!.caption ?? null,
         platform: post!.channel?.platform ?? null,
         scheduledAt: new Date(post!.scheduled_at).toISOString(),
       }),
@@ -94,6 +98,7 @@ export default function PostDetailDrawer({
             }
           />
           <Field label="Scheduled for" value={new Date(post.scheduled_at).toLocaleString()} />
+          <Field label="Caption" value={post.caption} />
           <Field
             label="Published at"
             value={post.published_at ? new Date(post.published_at).toLocaleString() : undefined}

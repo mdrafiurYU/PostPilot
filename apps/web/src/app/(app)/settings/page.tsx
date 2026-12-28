@@ -734,6 +734,7 @@ export default function SettingsPage() {
                   'post_failed',
                   'quality_shortfall',
                   'reauth_required',
+                  'approval_responded',
                 ].map((type) => (
                   <label key={type} className="flex items-center gap-1.5 text-sm capitalize text-gray-700">
                     <input

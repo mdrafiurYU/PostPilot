@@ -53,6 +53,50 @@ describe.skipIf(!hasDb)('auth-service db (real Postgres)', () => {
     await deleteUser(user.id)
   })
 
+  it('creates, supersedes, responds to, and withdraws approval requests', async () => {
+    const {
+      createUserWithEmail,
+      deleteUser,
+      createApprovalRequest,
+      getApprovalByToken,
+      respondToApproval,
+      withdrawApproval,
+      getApprovalsByCreator,
+    } = await import('./db.js')
+
+    const user = await createUserWithEmail(`db-it-approval-${Date.now()}@example.com`, 'secret123')
+    const resourceId = crypto.randomUUID()
+    const base = {
+      creatorId: user.id,
+      resourceType: 'post',
+      resourceId,
+      title: 'Post approval',
+      caption: 'Draft caption',
+      platform: 'tiktok',
+      scheduledAt: new Date(Date.now() + 3_600_000),
+    }
+
+    const first = await createApprovalRequest({ ...base, token: crypto.randomUUID() })
+    expect(first.status).toBe('pending')
+    expect(await getApprovalByToken(first.token)).toMatchObject({ caption: 'Draft caption' })
+
+    // Re-requesting supersedes the older open request.
+    const second = await createApprovalRequest({ ...base, token: crypto.randomUUID() })
+    expect((await getApprovalByToken(first.token))?.status).toBe('withdrawn')
+
+    const answered = await respondToApproval(second.token, 'changes_requested', 'Tighten the hook')
+    expect(answered?.status).toBe('changes_requested')
+    expect(answered?.feedback).toBe('Tighten the hook')
+
+    // Answered requests cannot be answered again, but can still be withdrawn.
+    expect(await respondToApproval(second.token, 'approved')).toBeNull()
+    expect(await withdrawApproval(second.id, user.id)).toMatchObject({ status: 'withdrawn' })
+    expect(await withdrawApproval(second.id, user.id)).toBeNull()
+
+    expect(await getApprovalsByCreator(user.id)).toHaveLength(2)
+    await deleteUser(user.id)
+  })
+
   it('consumes email verification tokens exactly once', async () => {
     const {
       createUserWithEmail,

@@ -10,6 +10,7 @@ const mockCountAssetsByCreator = vi.fn()
 const mockUpdateAssetStatus = vi.fn()
 const mockGetAdaptationsByAssetId = vi.fn()
 const mockGetClipsByAssetId = vi.fn()
+const mockGetApprovalMediaByToken = vi.fn()
 const mockSoftDeleteAsset = vi.fn()
 const mockPingDatabase = vi.fn()
 const mockPingRedis = vi.fn()
@@ -27,6 +28,7 @@ vi.mock('./db.js', () => ({
   updateAssetStatus: mockUpdateAssetStatus,
   getAdaptationsByAssetId: mockGetAdaptationsByAssetId,
   getClipsByAssetId: mockGetClipsByAssetId,
+  getApprovalMediaByToken: mockGetApprovalMediaByToken,
   softDeleteAsset: mockSoftDeleteAsset,
   pingDatabase: mockPingDatabase,
   closePool: vi.fn(),
@@ -330,6 +332,50 @@ describe('GET /assets/:id/clips — clips and captions', () => {
     mockGetAssetById.mockResolvedValue(null)
     const res = await request(app).get('/assets/missing/clips')
     expect(res.status).toBe(404)
+  })
+})
+
+describe('GET /public/media/approvals/:token — public media preview', () => {
+  it('returns a signed preview URL for valid approval media', async () => {
+    mockGetApprovalMediaByToken.mockResolvedValue({
+      filename: 'clip.mp4',
+      media_type: 'video',
+      format: 'mp4',
+      s3_key: 'clips/asset-1/clip-1.mp4',
+      clip_id: 'clip-1',
+    })
+    mockGeneratePresignedDownloadUrl.mockResolvedValue('https://storage.googleapis.com/signed/pending-clip')
+
+    const res = await request(app).get('/public/media/approvals/token-123')
+
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({
+      url: 'https://storage.googleapis.com/signed/pending-clip',
+      media_type: 'video',
+      format: 'mp4',
+      filename: 'clip.mp4',
+    })
+    expect(mockGetApprovalMediaByToken).toHaveBeenCalledWith('token-123')
+    expect(mockGeneratePresignedDownloadUrl).toHaveBeenCalledWith('clips/asset-1/clip-1.mp4')
+  })
+
+  it('returns 404 for unknown or withdrawn approval tokens', async () => {
+    mockGetApprovalMediaByToken.mockResolvedValue(null)
+    const res = await request(app).get('/public/media/approvals/missing')
+    expect(res.status).toBe(404)
+  })
+
+  it('returns 502 when signing fails', async () => {
+    mockGetApprovalMediaByToken.mockResolvedValue({
+      filename: 'image.jpg',
+      media_type: 'image',
+      format: 'jpeg',
+      s3_key: 'assets/asset-1/original/image.jpg',
+      clip_id: null,
+    })
+    mockGeneratePresignedDownloadUrl.mockRejectedValueOnce(new Error('GCS unavailable'))
+    const res = await request(app).get('/public/media/approvals/token-123')
+    expect(res.status).toBe(502)
   })
 })
 

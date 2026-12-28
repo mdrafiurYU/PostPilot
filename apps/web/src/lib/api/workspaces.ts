@@ -38,11 +38,18 @@ export interface ApprovalRequest {
   caption: string | null
   platform: string | null
   scheduled_at: string | null
-  status: 'pending' | 'approved' | 'changes_requested'
+  status: 'pending' | 'approved' | 'changes_requested' | 'withdrawn'
   token: string
   feedback: string | null
   created_at: string
   responded_at: string | null
+}
+
+export interface ApprovalPreview {
+  url: string
+  media_type: 'video' | 'image'
+  format: string
+  filename: string
 }
 
 export interface PublicApproval {
@@ -129,6 +136,16 @@ export async function createApprovalRequest(input: {
 
 export async function getApprovals(): Promise<ApprovalRequest[]> {
   const res = await apiClient.get<ApprovalRequest[]>('/approvals')
+  return res.data
+}
+
+export async function withdrawApproval(id: string): Promise<ApprovalRequest> {
+  const res = await apiClient.post<ApprovalRequest>(`/approvals/${id}/withdraw`)
+  return res.data
+}
+
+export async function getApprovalPreview(token: string): Promise<ApprovalPreview> {
+  const res = await apiClient.get<ApprovalPreview>(`/public/media/approvals/${token}`)
   return res.data
 }
 

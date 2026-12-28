@@ -106,9 +106,10 @@ export async function getPostsByCreator(creatorId: string, status?: PostStatus):
   }
 
   const result = await pool.query(
-    `SELECT p.*, row_to_json(c) AS channel
+    `SELECT p.*, row_to_json(c) AS channel, ct.text AS caption
      FROM posts p
      LEFT JOIN channels c ON c.id = p.channel_id
+     LEFT JOIN captions ct ON ct.id = p.caption_id
      WHERE p.creator_id = $1${statusFilter}
      ORDER BY p.scheduled_at DESC`,
     values,
@@ -117,6 +118,7 @@ export async function getPostsByCreator(creatorId: string, status?: PostStatus):
   return result.rows.map((row) => ({
     ...rowToPost(row),
     channel: row.channel ? rowToChannel(row.channel as Record<string, unknown>) : undefined,
+    caption: (row.caption as string | null) ?? undefined,
   }))
 }
 
@@ -202,6 +204,13 @@ export async function claimScheduledPostsDue(cutoff: Date, limit = 25): Promise<
        WHERE status = 'scheduled'
          AND scheduled_at <= $1
          AND (next_retry_at IS NULL OR next_retry_at <= NOW())
+         AND COALESCE((
+           SELECT ar.status
+           FROM approval_requests ar
+           WHERE ar.resource_type = 'post' AND ar.resource_id = posts.id
+           ORDER BY ar.created_at DESC, ar.id DESC
+           LIMIT 1
+         ), 'none') NOT IN ('pending', 'changes_requested')
        ORDER BY scheduled_at ASC
        LIMIT $2
        FOR UPDATE SKIP LOCKED

@@ -667,24 +667,45 @@ export async function createApprovalRequest(input: {
   scheduledAt?: Date | null
   token: string
 }): Promise<ApprovalRequest> {
-  const result = await pool.query(
-    `INSERT INTO approval_requests
-       (creator_id, workspace_id, resource_type, resource_id, title, caption, platform, scheduled_at, token)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-     RETURNING *`,
-    [
-      input.creatorId,
-      input.workspaceId ?? null,
-      input.resourceType,
-      input.resourceId,
-      input.title,
-      input.caption ?? null,
-      input.platform ?? null,
-      input.scheduledAt ?? null,
-      input.token,
-    ],
-  )
-  return rowToApproval(result.rows[0])
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    // A fresh request supersedes any still-open request for the same resource,
+    // so an older link cannot keep the post gated or be answered out of order.
+    await client.query(
+      `UPDATE approval_requests
+       SET status = 'withdrawn', responded_at = now()
+       WHERE creator_id = $1
+         AND resource_type = $2
+         AND resource_id = $3
+         AND status IN ('pending', 'changes_requested')`,
+      [input.creatorId, input.resourceType, input.resourceId],
+    )
+    const result = await client.query(
+      `INSERT INTO approval_requests
+         (creator_id, workspace_id, resource_type, resource_id, title, caption, platform, scheduled_at, token)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       RETURNING *`,
+      [
+        input.creatorId,
+        input.workspaceId ?? null,
+        input.resourceType,
+        input.resourceId,
+        input.title,
+        input.caption ?? null,
+        input.platform ?? null,
+        input.scheduledAt ?? null,
+        input.token,
+      ],
+    )
+    await client.query('COMMIT')
+    return rowToApproval(result.rows[0])
+  } catch (err) {
+    await client.query('ROLLBACK')
+    throw err
+  } finally {
+    client.release()
+  }
 }
 
 export async function getApprovalByToken(token: string): Promise<ApprovalRequest | null> {
@@ -713,6 +734,21 @@ export async function getApprovalsByCreator(creatorId: string): Promise<Approval
     [creatorId],
   )
   return result.rows.map(rowToApproval)
+}
+
+/** Withdraw an unanswered approval request so the post can publish again. */
+export async function withdrawApproval(
+  id: string,
+  creatorId: string,
+): Promise<ApprovalRequest | null> {
+  const result = await pool.query(
+    `UPDATE approval_requests
+     SET status = 'withdrawn', responded_at = now()
+     WHERE id = $1 AND creator_id = $2 AND status IN ('pending', 'changes_requested')
+     RETURNING *`,
+    [id, creatorId],
+  )
+  return result.rows[0] ? rowToApproval(result.rows[0]) : null
 }
 
 // ─── Health / shutdown helpers ──────────────────────────────────────────────

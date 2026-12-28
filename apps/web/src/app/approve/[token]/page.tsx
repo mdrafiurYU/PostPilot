@@ -5,7 +5,11 @@ import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { CheckCircle2, MessageSquare } from 'lucide-react'
-import { getPublicApproval, respondToPublicApproval } from '@/lib/api/workspaces'
+import {
+  getApprovalPreview,
+  getPublicApproval,
+  respondToPublicApproval,
+} from '@/lib/api/workspaces'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -21,6 +25,13 @@ export default function ApprovePage() {
     queryKey: ['public-approval', token],
     queryFn: () => getPublicApproval(token),
     enabled: !!token,
+    retry: false,
+  })
+
+  const previewQuery = useQuery({
+    queryKey: ['public-approval-preview', token],
+    queryFn: () => getApprovalPreview(token),
+    enabled: !!token && !!approvalQuery.data,
     retry: false,
   })
 
@@ -82,6 +93,27 @@ export default function ApprovePage() {
                   </span>
                 )}
               </div>
+
+              {previewQuery.isLoading && <Skeleton className="mt-4 h-48 w-full" />}
+              {previewQuery.data && (
+                <div className="mt-4 overflow-hidden rounded-lg border border-gray-200 bg-black">
+                  {previewQuery.data.media_type === 'image' ? (
+                    <img
+                      src={previewQuery.data.url}
+                      alt={previewQuery.data.filename}
+                      className="mx-auto max-h-96 w-full object-contain"
+                    />
+                  ) : (
+                    <video
+                      src={previewQuery.data.url}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="max-h-96 w-full"
+                    />
+                  )}
+                </div>
+              )}
 
               <h2 className="mt-5 text-base font-semibold text-gray-900">{approval.title}</h2>
               {approval.caption && (

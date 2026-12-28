@@ -254,6 +254,8 @@ app.use('/auth', (req: Request, res: Response, next: NextFunction) => {
 
 // Public client-approval pages: the token in the URL is the capability.
 app.use('/public/approvals', proxy(SERVICES.auth, '/approvals'))
+// Public approval media previews (signed URL resolution in asset-service).
+app.use('/public/media', proxy(SERVICES.asset, '/public/media'))
 
 // Health check — unauthenticated, used by Cloud Run health checks
 app.get('/health', (_req: Request, res: Response) => {

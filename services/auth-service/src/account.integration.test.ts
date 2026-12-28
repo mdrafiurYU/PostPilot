@@ -27,9 +27,27 @@ interface StoredToken {
   usedAt: Date | null
 }
 
+interface StoredApproval {
+  id: string
+  creator_id: string
+  workspace_id: string | null
+  resource_type: string
+  resource_id: string
+  title: string
+  caption: string | null
+  platform: string | null
+  scheduled_at: Date | null
+  status: string
+  token: string
+  feedback: string | null
+  created_at: Date
+  responded_at: Date | null
+}
+
 const userStore = new Map<string, StoredUser>()
 const verificationStore = new Map<string, StoredToken>()
 const resetStore = new Map<string, StoredToken>()
+const approvalStore = new Map<string, StoredApproval>()
 const sentMails: Array<{ to: string; subject: string; text: string }> = []
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
@@ -114,6 +132,68 @@ vi.mock('./db.js', () => ({
       if (value.userId === userId) resetStore.delete(key)
     }
   }),
+
+  createApprovalRequest: vi.fn(async (input: Record<string, unknown>) => {
+    for (const existing of approvalStore.values()) {
+      if (
+        existing.creator_id === input.creatorId &&
+        existing.resource_type === input.resourceType &&
+        existing.resource_id === input.resourceId &&
+        ['pending', 'changes_requested'].includes(existing.status)
+      ) {
+        existing.status = 'withdrawn'
+        existing.responded_at = new Date()
+      }
+    }
+    const approval: StoredApproval = {
+      id: crypto.randomUUID(),
+      creator_id: input.creatorId as string,
+      workspace_id: (input.workspaceId as string | null) ?? null,
+      resource_type: input.resourceType as string,
+      resource_id: input.resourceId as string,
+      title: input.title as string,
+      caption: (input.caption as string | null) ?? null,
+      platform: (input.platform as string | null) ?? null,
+      scheduled_at: (input.scheduledAt as Date | null) ?? null,
+      status: 'pending',
+      token: input.token as string,
+      feedback: null,
+      created_at: new Date(),
+      responded_at: null,
+    }
+    approvalStore.set(approval.id, approval)
+    return approval
+  }),
+  getApprovalByToken: vi.fn(
+    async (token: string) => [...approvalStore.values()].find((a) => a.token === token) ?? null,
+  ),
+  respondToApproval: vi.fn(
+    async (token: string, status: 'approved' | 'changes_requested', feedback?: string | null) => {
+      const approval = [...approvalStore.values()].find((a) => a.token === token)
+      if (!approval || approval.status !== 'pending') return null
+      approval.status = status
+      approval.feedback = feedback ?? null
+      approval.responded_at = new Date()
+      return approval
+    },
+  ),
+  getApprovalsByCreator: vi.fn(
+    async (creatorId: string) =>
+      [...approvalStore.values()].filter((a) => a.creator_id === creatorId),
+  ),
+  withdrawApproval: vi.fn(async (id: string, creatorId: string) => {
+    const approval = approvalStore.get(id)
+    if (
+      !approval ||
+      approval.creator_id !== creatorId ||
+      !['pending', 'changes_requested'].includes(approval.status)
+    ) {
+      return null
+    }
+    approval.status = 'withdrawn'
+    approval.responded_at = new Date()
+    return approval
+  }),
 }))
 
 vi.mock('./vault.js', () => ({
@@ -142,6 +222,7 @@ vi.mock('./mailer.js', () => ({
 
 import { app } from './index.js'
 import { hashToken } from './tokens.js'
+import { publishEvent } from './messageBus.js'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -169,6 +250,7 @@ beforeEach(() => {
   userStore.clear()
   verificationStore.clear()
   resetStore.clear()
+  approvalStore.clear()
   sentMails.length = 0
   vi.clearAllMocks()
 })
@@ -308,6 +390,134 @@ describe('password change', () => {
       new_password: '123',
     })
     expect(res.status).toBe(400)
+  })
+})
+
+describe('client approvals', () => {
+  const creatorId = 'creator-1'
+
+  async function createApproval(overrides: Record<string, unknown> = {}) {
+    return request(app)
+      .post('/approvals')
+      .set('x-creator-id', creatorId)
+      .send({
+        resource_type: 'post',
+        resource_id: 'post-1',
+        title: 'TikTok post approval',
+        caption: 'Check out this clip #launch',
+        platform: 'tiktok',
+        scheduled_at: new Date(Date.now() + 3_600_000).toISOString(),
+        ...overrides,
+      })
+  }
+
+  it('creates an approval request and lists it for the creator', async () => {
+    const created = await createApproval()
+    expect(created.status).toBe(201)
+    expect(created.body.status).toBe('pending')
+    expect(created.body.caption).toBe('Check out this clip #launch')
+    expect(created.body.token).toBeTruthy()
+
+    const list = await request(app).get('/approvals').set('x-creator-id', creatorId)
+    expect(list.status).toBe(200)
+    expect(list.body).toHaveLength(1)
+    expect(list.body[0].id).toBe(created.body.id)
+  })
+
+  it('serves the public approval payload by token', async () => {
+    const created = await createApproval()
+    const res = await request(app).get(`/approvals/${created.body.token}`)
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({
+      title: 'TikTok post approval',
+      caption: 'Check out this clip #launch',
+      platform: 'tiktok',
+      status: 'pending',
+    })
+  })
+
+  it('emits approval.responded when the client approves', async () => {
+    const created = await createApproval()
+    const res = await request(app)
+      .post(`/approvals/${created.body.token}/respond`)
+      .send({ status: 'approved' })
+
+    expect(res.status).toBe(200)
+    expect(res.body.status).toBe('approved')
+    expect(publishEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'approval.responded',
+        payload: expect.objectContaining({
+          approvalId: created.body.id,
+          creatorId,
+          postId: 'post-1',
+          status: 'approved',
+          feedback: null,
+        }),
+      }),
+    )
+  })
+
+  it('emits feedback when the client requests changes', async () => {
+    const created = await createApproval()
+    const res = await request(app)
+      .post(`/approvals/${created.body.token}/respond`)
+      .send({ status: 'changes_requested', feedback: 'Tighten the hook' })
+
+    expect(res.status).toBe(200)
+    expect(res.body.feedback).toBe('Tighten the hook')
+    expect(publishEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'approval.responded',
+        payload: expect.objectContaining({
+          status: 'changes_requested',
+          feedback: 'Tighten the hook',
+        }),
+      }),
+    )
+
+    const second = await request(app)
+      .post(`/approvals/${created.body.token}/respond`)
+      .send({ status: 'approved' })
+    expect(second.status).toBe(404)
+  })
+
+  it('withdraws a request and hides it from the public link', async () => {
+    const created = await createApproval()
+    const withdrawn = await request(app)
+      .post(`/approvals/${created.body.id}/withdraw`)
+      .set('x-creator-id', creatorId)
+    expect(withdrawn.status).toBe(200)
+    expect(withdrawn.body.status).toBe('withdrawn')
+
+    const publicRes = await request(app).get(`/approvals/${created.body.token}`)
+    expect(publicRes.status).toBe(404)
+
+    const again = await request(app)
+      .post(`/approvals/${created.body.id}/withdraw`)
+      .set('x-creator-id', creatorId)
+    expect(again.status).toBe(404)
+  })
+
+  it('supersedes an older open request when a new one is created for the same post', async () => {
+    const first = await createApproval()
+    const second = await createApproval()
+    expect(second.status).toBe(201)
+
+    const firstPublic = await request(app).get(`/approvals/${first.body.token}`)
+    expect(firstPublic.status).toBe(404)
+
+    const list = await request(app).get('/approvals').set('x-creator-id', creatorId)
+    const firstRow = list.body.find((a: { id: string }) => a.id === first.body.id)
+    expect(firstRow.status).toBe('withdrawn')
+  })
+
+  it('rejects withdrawing another creator’s approval', async () => {
+    const created = await createApproval()
+    const res = await request(app)
+      .post(`/approvals/${created.body.id}/withdraw`)
+      .set('x-creator-id', 'someone-else')
+    expect(res.status).toBe(404)
   })
 })
 

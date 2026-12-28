@@ -104,6 +104,7 @@ export const QUEUE_CONFIGS: QueueConfig[] = [
   { topicName: TOPICS.POST_SCHEDULED,          queueName: toQueueName(TOPICS.POST_SCHEDULED),          maxReceiveCount: 3 },
   { topicName: TOPICS.POST_PUBLISHED,          queueName: toQueueName(TOPICS.POST_PUBLISHED),          maxReceiveCount: 3 },
   { topicName: TOPICS.POST_FAILED,             queueName: toQueueName(TOPICS.POST_FAILED),             maxReceiveCount: 3 },
+  { topicName: TOPICS.APPROVAL_RESPONDED,      queueName: toQueueName(TOPICS.APPROVAL_RESPONDED),      maxReceiveCount: 3 },
   { topicName: TOPICS.CHANNEL_TOKEN_EXPIRED,   queueName: toQueueName(TOPICS.CHANNEL_TOKEN_EXPIRED),   maxReceiveCount: 3 },
 ]
 

@@ -72,6 +72,7 @@ export function getNotificationLink(notification: {
   if (resource_type === 'asset') return `/assets/${resource_id}`
   if (resource_type === 'post') return `/calendar?post=${resource_id}`
   if (resource_type === 'channel') return '/channels'
+  if (resource_type === 'approval') return '/approvals'
   return null
 }
 

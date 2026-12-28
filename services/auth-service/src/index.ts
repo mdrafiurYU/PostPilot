@@ -51,6 +51,7 @@ import {
   getApprovalByToken,
   respondToApproval,
   getApprovalsByCreator,
+  withdrawApproval,
   type BrandVoice,
   type User,
   pingDatabase,
@@ -58,7 +59,7 @@ import {
 } from './db.js'
 import { pingRedis, closeHealthRedis } from '@postpilot/queue'
 import { startTokenRefreshJob } from './tokenRefresh.js'
-import { disconnect } from './messageBus.js'
+import { publishEvent, disconnect } from './messageBus.js'
 import { setOAuthState, popOAuthState } from './oauthStateStore.js'
 import {
   generateToken,
@@ -849,9 +850,21 @@ app.get('/approvals', async (req: Request, res: Response) => {
   return res.status(200).json(await getApprovalsByCreator(creatorId))
 })
 
+app.post('/approvals/:id/withdraw', async (req: Request, res: Response) => {
+  const creatorId = requireCreatorHeader(req, res)
+  if (!creatorId) return
+  const updated = await withdrawApproval(req.params.id, creatorId)
+  if (!updated) {
+    return res.status(404).json({ error: 'Approval not found or already resolved' })
+  }
+  return res.status(200).json(updated)
+})
+
 app.get('/approvals/:token', async (req: Request, res: Response) => {
   const approval = await getApprovalByToken(req.params.token)
-  if (!approval) return res.status(404).json({ error: 'Approval not found' })
+  if (!approval || approval.status === 'withdrawn') {
+    return res.status(404).json({ error: 'Approval not found' })
+  }
 
   return res.status(200).json({
     title: approval.title,
@@ -879,6 +892,28 @@ app.post('/approvals/:token/respond', async (req: Request, res: Response) => {
   )
   if (!updated) {
     return res.status(404).json({ error: 'Approval not found or already answered' })
+  }
+
+  try {
+    await publishEvent({
+      eventId: randomBytes(16).toString('hex'),
+      occurredAt: new Date().toISOString(),
+      type: 'approval.responded',
+      payload: {
+        approvalId: updated.id,
+        creatorId: updated.creator_id,
+        postId: updated.resource_type === 'post' ? updated.resource_id : null,
+        title: updated.title,
+        status: updated.status as 'approved' | 'changes_requested',
+        feedback: updated.feedback,
+      },
+    })
+  } catch (err) {
+    // The client's response is already recorded; notification delivery is best-effort.
+    logger.error(
+      { err: err instanceof Error ? err : new Error(String(err)) },
+      'failed to publish approval.responded event',
+    )
   }
 
   return res.status(200).json({

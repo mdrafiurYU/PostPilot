@@ -61,6 +61,60 @@ describe.skipIf(!hasDb)('asset-service db (real Postgres)', () => {
     await seedPool.query('DELETE FROM users WHERE id = $1', [creator])
   })
 
+  it('resolves public approval media for a post clip and hides withdrawn approvals', async () => {
+    const { insertAsset, getApprovalMediaByToken } = await import('./db.js')
+
+    const creator = await seedCreator()
+    const asset = await insertAsset(makeAsset(creator))
+    const channel = crypto.randomUUID()
+    await seedPool.query(
+      `INSERT INTO channels
+         (id, creator_id, platform, platform_user_id, platform_username,
+          token_vault_key, token_expires_at, status, post_count)
+       VALUES ($1, $2, 'tiktok', $3, 'creator', 'key', NOW() + interval '1 hour', 'active', 0)`,
+      [channel, creator, `pu-${channel}`],
+    )
+
+    const clip = crypto.randomUUID()
+    await seedPool.query(
+      `INSERT INTO clips
+         (id, asset_id, start_seconds, end_seconds, duration_seconds, engagement_score, s3_key)
+       VALUES ($1, $2, 0, 15, 15, 0.9, $3)`,
+      [clip, asset.id, 'clips/asset-1/clip-1.mp4'],
+    )
+    const post = crypto.randomUUID()
+    await seedPool.query(
+      `INSERT INTO posts (id, creator_id, channel_id, asset_id, clip_id, scheduled_at, status)
+       VALUES ($1, $2, $3, $4, $5, NOW() + interval '1 hour', 'scheduled')`,
+      [post, creator, channel, asset.id, clip],
+    )
+    const token = crypto.randomUUID()
+    const approvalId = crypto.randomUUID()
+    await seedPool.query(
+      `INSERT INTO approval_requests
+         (id, creator_id, resource_type, resource_id, title, status, token)
+       VALUES ($1, $2, 'post', $3, 'Post approval', 'pending', $4)`,
+      [approvalId, creator, post, token],
+    )
+
+    expect(await getApprovalMediaByToken(token)).toEqual({
+      filename: 'clip.mp4',
+      media_type: 'video',
+      format: 'mp4',
+      s3_key: 'clips/asset-1/clip-1.mp4',
+      clip_id: clip,
+    })
+
+    await seedPool.query(`UPDATE approval_requests SET status = 'withdrawn' WHERE id = $1`, [
+      approvalId,
+    ])
+    expect(await getApprovalMediaByToken(token)).toBeNull()
+
+    await seedPool.query('DELETE FROM posts WHERE id = $1', [post])
+    await seedPool.query('DELETE FROM channels WHERE id = $1', [channel])
+    await seedPool.query('DELETE FROM users WHERE id = $1', [creator])
+  })
+
   it('filters by status and filename', async () => {
     const { insertAsset, getAssetsByCreator, countAssetsByCreator } = await import('./db.js')
 

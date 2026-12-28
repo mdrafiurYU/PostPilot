@@ -13,6 +13,7 @@ import {
   BarChart3,
   CalendarDays,
   ChevronDown,
+  ClipboardCheck,
   Image as ImageIcon,
   LayoutDashboard,
   Link2,
@@ -57,6 +58,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { href: '/assets', label: 'Assets', icon: ImageIcon },
       { href: '/calendar', label: 'Calendar', icon: CalendarDays },
+      { href: '/approvals', label: 'Approvals', icon: ClipboardCheck },
     ],
   },
   {

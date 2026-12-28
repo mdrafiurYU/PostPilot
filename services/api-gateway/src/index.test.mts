@@ -100,6 +100,16 @@ describe('API Gateway — auth middleware', () => {
     expect(res.status).toBe(200)
   })
 
+  it('allows public approval and media preview routes without a token', async () => {
+    const approvalRes = await request(app).get('/public/approvals/token-123')
+    expect(approvalRes.status).toBe(200)
+    expect(approvalRes.body.proxied).toBe(true)
+
+    const mediaRes = await request(app).get('/public/media/approvals/token-123')
+    expect(mediaRes.status).toBe(200)
+    expect(mediaRes.body.proxied).toBe(true)
+  })
+
   it('returns 404 for unknown routes', async () => {
     const token = makeToken()
     const res = await request(app).get('/unknown-route').set('Authorization', `Bearer ${token}`)
