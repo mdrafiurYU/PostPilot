@@ -79,6 +79,9 @@ const COMPONENT_SCHEMAS: Record<string, z.ZodType> = {
   DashboardSeriesPoint: schemas.DashboardSeriesPointSchema,
   PlatformMetricsSummary: schemas.PlatformMetricsSummarySchema,
   AnalyticsDashboardResponse: schemas.AnalyticsDashboardResponseSchema,
+  ComposerRewriteMode: schemas.ComposerRewriteModeSchema,
+  ComposerRewriteRequest: schemas.ComposerRewriteRequestSchema,
+  ComposerRewriteResponse: schemas.ComposerRewriteResponseSchema,
 }
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
@@ -412,6 +415,20 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           responses: {
             '200': jsonResponse('Dashboard metrics', ref('AnalyticsDashboardResponse')),
             '422': jsonResponse('Invalid range'),
+            ...unauthorized,
+          },
+        },
+      },
+      '/analytics/composer/rewrite': {
+        post: {
+          tags: ['Analytics'],
+          summary: 'Rewrite a composer caption with AI',
+          security: [{ bearerAuth: [] }],
+          requestBody: jsonBody(ref('ComposerRewriteRequest')),
+          responses: {
+            '200': jsonResponse('Rewritten caption', ref('ComposerRewriteResponse')),
+            '422': jsonResponse('Invalid request'),
+            '503': jsonResponse('AI rewrite unavailable or not configured'),
             ...unauthorized,
           },
         },

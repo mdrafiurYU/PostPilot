@@ -15,6 +15,14 @@ import { generateDoMoreLikeThis } from './recommendations.js'
 import { CopilotThreadNotFoundError, resumeCopilot, startCopilot } from './copilot.js'
 import { AutopilotPlanNotFoundError, resumeAutopilot, startAutopilot } from './autopilot.js'
 import { getOrRefreshPerformanceMemory } from './performanceMemory.js'
+import {
+  isRewriteMode,
+  MAX_CAPTION_INPUT,
+  MAX_INSTRUCTION_LENGTH,
+  REWRITE_MODES,
+  rewriteComposerCaption,
+} from './composerRewrite.js'
+import type { RewriteMode } from './composerRewrite.js'
 import { subscribe, startConsuming, disconnect } from './messageBus.js'
 import {
   getMetricsByPostId,
@@ -344,11 +352,83 @@ app.post('/analytics/autopilot/approve', async (req: Request, res: Response) => 
   }
 })
 
+// ─── POST /analytics/composer/rewrite — AI caption rewrite ───────────────────
+
+const VALID_PLATFORMS = new Set(['tiktok', 'instagram', 'youtube', 'linkedin', 'facebook'])
+
+function isPlatform(value: unknown): value is Platform {
+  return typeof value === 'string' && VALID_PLATFORMS.has(value)
+}
+
+app.post('/analytics/composer/rewrite', async (req: Request, res: Response) => {
+  const headerCreatorId = req.headers['x-creator-id']
+  const body = (req.body ?? {}) as {
+    creator_id?: string
+    caption?: unknown
+    platform?: unknown
+    mode?: unknown
+    instruction?: unknown
+  }
+  const creatorId =
+    typeof headerCreatorId === 'string' && headerCreatorId ? headerCreatorId : body.creator_id
+
+  if (!creatorId) return res.status(422).json({ error: 'creator_id is required' })
+  if (typeof body.caption !== 'string' || !body.caption.trim()) {
+    return res.status(422).json({ error: 'caption is required' })
+  }
+  if (body.caption.length > MAX_CAPTION_INPUT) {
+    return res.status(422).json({
+      error: `caption must be ${MAX_CAPTION_INPUT} characters or fewer`,
+    })
+  }
+  if (!isPlatform(body.platform)) {
+    return res.status(422).json({
+      error: 'platform must be one of: tiktok, instagram, youtube, linkedin, facebook',
+    })
+  }
+  if (body.mode !== undefined && !isRewriteMode(body.mode)) {
+    return res.status(422).json({
+      error: `mode must be one of: ${REWRITE_MODES.join(', ')}`,
+    })
+  }
+  if (
+    body.instruction !== undefined &&
+    (typeof body.instruction !== 'string' || body.instruction.length > MAX_INSTRUCTION_LENGTH)
+  ) {
+    return res.status(422).json({
+      error: `instruction must be ${MAX_INSTRUCTION_LENGTH} characters or fewer`,
+    })
+  }
+  if (!process.env.OPENROUTER_API_KEY) {
+    return res.status(503).json({ error: 'AI rewrite is not configured.' })
+  }
+
+  const mode = (body.mode as RewriteMode | undefined) ?? 'improve'
+  const instruction =
+    typeof body.instruction === 'string' && body.instruction.trim()
+      ? body.instruction.trim()
+      : undefined
+
+  try {
+    const result = await rewriteComposerCaption({
+      creatorId,
+      caption: body.caption.trim(),
+      platform: body.platform,
+      mode,
+      instruction,
+    })
+    return res.status(200).json({ caption: result.caption, model: result.model })
+  } catch (err) {
+    logger.error({ err }, 'composer rewrite failed')
+    return res
+      .status(503)
+      .json({ error: 'AI rewrite is unavailable right now. Please try again.' })
+  }
+})
+
 // ─── POST /analytics/metrics — direct metric ingestion ────────────────────────
 // Accepts metric data directly (not just via post.published event).
 // Requirement: 5.1, 5.6
-
-const VALID_PLATFORMS = new Set(['tiktok', 'instagram', 'youtube', 'linkedin', 'facebook'])
 
 app.post('/analytics/metrics', async (req: Request, res: Response) => {
   const { post_id, platform, views, likes, comments, shares, watch_time_seconds, engagement_rate } = req.body as {

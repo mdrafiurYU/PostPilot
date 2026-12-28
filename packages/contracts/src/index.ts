@@ -271,3 +271,28 @@ export const AnalyticsDashboardResponseSchema = z.object({
   by_platform: z.array(PlatformMetricsSummarySchema).optional(),
 })
 export type AnalyticsDashboardResponse = z.infer<typeof AnalyticsDashboardResponseSchema>
+
+// ─── Composer AI rewrite ─────────────────────────────────────────────────────
+
+export const ComposerRewriteModeSchema = z.enum([
+  'improve',
+  'shorten',
+  'punchier',
+  'professional',
+  'hashtags',
+])
+export type ComposerRewriteMode = z.infer<typeof ComposerRewriteModeSchema>
+
+export const ComposerRewriteRequestSchema = z.object({
+  caption: z.string().min(1).max(8000),
+  platform: PlatformSchema,
+  mode: ComposerRewriteModeSchema.optional(),
+  instruction: z.string().max(200).optional(),
+})
+export type ComposerRewriteRequest = z.infer<typeof ComposerRewriteRequestSchema>
+
+export const ComposerRewriteResponseSchema = z.object({
+  caption: z.string(),
+  model: z.string().optional(),
+})
+export type ComposerRewriteResponse = z.infer<typeof ComposerRewriteResponseSchema>

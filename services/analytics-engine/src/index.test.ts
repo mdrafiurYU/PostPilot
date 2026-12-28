@@ -2,7 +2,7 @@
 // Feature: post-pilot, Task 12.8
 // Requirements: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { PostMetrics, Post, Insight } from '@postpilot/types'
 
 // ─── Module mocks ─────────────────────────────────────────────────────────────
@@ -18,6 +18,8 @@ vi.mock('./db.js', () => ({
   getPublishedPostsByChannel: vi.fn(),
   insertInsight: vi.fn(),
   getInsightByPostId: vi.fn(),
+  getBrandVoiceForCreator: vi.fn(async () => null),
+  getPerformanceProfile: vi.fn(async () => null),
 }))
 
 vi.mock('./vault.js', () => ({
@@ -493,5 +495,172 @@ describe('POST /analytics/metrics (Req 5.1, 5.6)', () => {
     const saved = (insertPostMetrics as ReturnType<typeof vi.fn>).mock.calls[0][0] as PostMetrics
     expect(saved.views).toBeUndefined()
     expect(saved.likes).toBeUndefined()
+  })
+})
+
+// ─── POST /analytics/composer/rewrite ─────────────────────────────────────────
+
+describe('POST /analytics/composer/rewrite', () => {
+  const originalKey = process.env.OPENROUTER_API_KEY
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY
+    else process.env.OPENROUTER_API_KEY = originalKey
+  })
+
+  it('returns 422 when creator_id is missing', async () => {
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const res = await supertest(app)
+      .post('/analytics/composer/rewrite')
+      .send({ caption: 'Draft', platform: 'instagram' })
+
+    expect(res.status).toBe(422)
+    expect(res.body.error).toMatch(/creator_id/i)
+  })
+
+  it('returns 422 when caption is missing or blank', async () => {
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const res = await supertest(app)
+      .post('/analytics/composer/rewrite')
+      .set('x-creator-id', 'creator-1')
+      .send({ caption: '   ', platform: 'instagram' })
+
+    expect(res.status).toBe(422)
+    expect(res.body.error).toMatch(/caption/i)
+  })
+
+  it('returns 422 for an invalid platform', async () => {
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const res = await supertest(app)
+      .post('/analytics/composer/rewrite')
+      .set('x-creator-id', 'creator-1')
+      .send({ caption: 'Draft', platform: 'twitter' })
+
+    expect(res.status).toBe(422)
+    expect(res.body.error).toMatch(/platform/i)
+  })
+
+  it('returns 422 for an unknown mode', async () => {
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const res = await supertest(app)
+      .post('/analytics/composer/rewrite')
+      .set('x-creator-id', 'creator-1')
+      .send({ caption: 'Draft', platform: 'instagram', mode: 'translate' })
+
+    expect(res.status).toBe(422)
+    expect(res.body.error).toMatch(/mode/i)
+  })
+
+  it('returns 422 when the instruction is too long', async () => {
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const res = await supertest(app)
+      .post('/analytics/composer/rewrite')
+      .set('x-creator-id', 'creator-1')
+      .send({ caption: 'Draft', platform: 'instagram', instruction: 'x'.repeat(201) })
+
+    expect(res.status).toBe(422)
+    expect(res.body.error).toMatch(/instruction/i)
+  })
+
+  it('returns 503 when the AI provider is not configured', async () => {
+    delete process.env.OPENROUTER_API_KEY
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const res = await supertest(app)
+      .post('/analytics/composer/rewrite')
+      .set('x-creator-id', 'creator-1')
+      .send({ caption: 'Draft', platform: 'instagram' })
+
+    expect(res.status).toBe(503)
+    expect(res.body.error).toMatch(/not configured/i)
+  })
+
+  it('rewrites a caption through OpenRouter and prefers the gateway creator id', async () => {
+    process.env.OPENROUTER_API_KEY = 'test-openrouter-key'
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => {
+      return new Response(
+        JSON.stringify({
+          model: 'test/model',
+          choices: [{ message: { content: JSON.stringify({ caption: 'Polished caption' }) } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const res = await supertest(app)
+      .post('/analytics/composer/rewrite')
+      .set('x-creator-id', 'creator-from-jwt')
+      .send({
+        creator_id: 'spoofed-creator',
+        caption: '  draft caption  ',
+        platform: 'linkedin',
+        mode: 'punchier',
+        instruction: 'Mention the launch',
+      })
+
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ caption: 'Polished caption', model: 'test/model' })
+
+    const { getBrandVoiceForCreator } = await import('./db.js')
+    expect(getBrandVoiceForCreator).toHaveBeenCalledWith('creator-from-jwt')
+
+    expect(fetchMock).toHaveBeenCalledOnce()
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toContain('/chat/completions')
+    const payload = JSON.parse(String(init?.body)) as {
+      messages: Array<{ role: string; content: string }>
+    }
+    expect(payload.messages[1].content).toContain('draft caption')
+    expect(payload.messages[1].content).toContain('Platform: linkedin')
+    expect(payload.messages[1].content).toContain('Rewrite mode: punchier')
+    expect(payload.messages[1].content).toContain('Mention the launch')
+  })
+
+  it('returns 503 when the model response is invalid', async () => {
+    process.env.OPENROUTER_API_KEY = 'test-openrouter-key'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            model: 'test/model',
+            choices: [{ message: { content: 'not json' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }),
+    )
+
+    const { app } = await import('./index.js')
+    const { default: supertest } = await import('supertest')
+
+    const res = await supertest(app)
+      .post('/analytics/composer/rewrite')
+      .set('x-creator-id', 'creator-1')
+      .send({ caption: 'Draft', platform: 'instagram' })
+
+    expect(res.status).toBe(503)
+    expect(res.body.error).toMatch(/unavailable/i)
   })
 })

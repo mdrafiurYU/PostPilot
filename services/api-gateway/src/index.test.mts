@@ -127,6 +127,7 @@ describe('API Gateway — route proxying', () => {
     '/posts',
     '/batches',
     '/analytics',
+    '/analytics/composer/rewrite',
     '/targeting',
     '/notifications',
   ]

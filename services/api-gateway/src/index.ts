@@ -187,6 +187,20 @@ const copilotRateLimit = rateLimit({
   },
 })
 
+// Caption rewrites call the LLM once per request; bound them per creator.
+const composerRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () =>
+    process.env.NODE_ENV === 'test' || process.env.COPILOT_RATE_LIMIT_DISABLED === 'true',
+  keyGenerator: (req: Request) => req.creator?.creator_id ?? req.ip ?? 'unknown',
+  handler: (_req: Request, res: Response) => {
+    res.status(429).json({ error: 'Too many AI rewrite requests. Please wait a moment.' })
+  },
+})
+
 // ─── Proxy factory ─────────────────────────────────────────────────────────
 // Express strips the mount path before the middleware runs, so it is
 // restored here to keep downstream routes like /assets/:id intact.
@@ -277,6 +291,7 @@ app.use('/posts', proxy(SERVICES.publishing, '/posts'))
 app.use('/ab-tests', proxy(SERVICES.publishing, '/ab-tests'))
 app.use('/batches', proxy(SERVICES.publishing, '/batches'))
 app.use('/analytics/copilot', copilotRateLimit)
+app.use('/analytics/composer', composerRateLimit)
 app.use('/analytics', proxy(SERVICES.analytics, '/analytics'))
 app.use('/sources', proxy(SERVICES.repurposing, '/sources'))
 app.use('/targeting', proxy(SERVICES.targeting, '/targeting'))
