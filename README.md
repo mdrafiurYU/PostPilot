@@ -31,7 +31,7 @@ postpilot/
 
 ## Prerequisites
 
-- Node.js >= 20
+- Node.js >= 24
 - pnpm >= 9 (`npm install -g pnpm`)
 - Docker + Docker Compose
 - OpenRouter API key (free at [openrouter.ai/keys](https://openrouter.ai/keys))

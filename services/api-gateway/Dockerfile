@@ -2,7 +2,7 @@
 # Build context: postpilot/ (monorepo root)
 # docker build -f services/api-gateway/Dockerfile -t postpilot/api-gateway:latest .
 
-ARG BASE_IMAGE=node:22-alpine
+ARG BASE_IMAGE=node:24-alpine
 FROM ${BASE_IMAGE} AS builder
 
 RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
@@ -27,7 +27,7 @@ RUN pnpm --filter @postpilot/logger   run build
 RUN pnpm --filter @postpilot/api-gateway run build
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
-FROM node:22-alpine AS runtime
+FROM node:24-alpine AS runtime
 
 RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
 WORKDIR /app
