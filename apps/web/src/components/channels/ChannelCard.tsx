@@ -3,7 +3,7 @@
 import { useSession } from 'next-auth/react'
 import { Briefcase, Camera, Link2, Music2, ThumbsUp, Video } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { getAuthConnectUrl } from '@/lib/api/channels'
+import { useChannelConnect } from '@/hooks/useChannelConnect'
 import type { Channel } from '@/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -58,6 +58,7 @@ export default function ChannelCard({ channel, onDisconnect }: ChannelCardProps)
   const creatorId = session?.creatorId
   const Icon = PLATFORM_ICONS[channel.platform] ?? Link2
   const status = STATUS[channel.status]
+  const { connect, isConnecting, error: connectError } = useChannelConnect(channel.platform)
 
   return (
     <Card className="flex flex-col gap-3 p-4">
@@ -82,18 +83,25 @@ export default function ChannelCard({ channel, onDisconnect }: ChannelCardProps)
       </div>
 
       {channel.status === 'token_expired' && (
-        <div className="flex items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 p-3">
-          <p className="text-sm font-medium text-red-700">Re-authentication required.</p>
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="shrink-0 border-red-300 text-red-700 hover:bg-red-100"
-          >
-            <a href={creatorId ? getAuthConnectUrl(channel.platform, creatorId) : '/channels'}>
-              Re-authenticate
-            </a>
-          </Button>
+        <div className="flex flex-col gap-2 rounded-md border border-red-200 bg-red-50 p-3">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-medium text-red-700">Re-authentication required.</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0 border-red-300 text-red-700 hover:bg-red-100"
+              onClick={connect}
+              disabled={!creatorId || isConnecting}
+            >
+              {isConnecting ? 'Redirecting…' : 'Re-authenticate'}
+            </Button>
+          </div>
+          {connectError && (
+            <p className="text-xs text-red-700" role="alert">
+              {connectError}
+            </p>
+          )}
         </div>
       )}
 

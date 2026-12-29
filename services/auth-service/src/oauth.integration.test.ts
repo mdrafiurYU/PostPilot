@@ -90,18 +90,20 @@ interface TestResponse {
 function makeRequest(
   server: http.Server,
   method: string,
-  path: string
+  path: string,
+  options: { headers?: Record<string, string>; body?: string } = {}
 ): Promise<TestResponse> {
   return new Promise((resolve, reject) => {
     const addr = server.address() as { port: number }
-    const options: http.RequestOptions = {
+    const requestOptions: http.RequestOptions = {
       hostname: '127.0.0.1',
       port: addr.port,
       path,
       method,
+      headers: options.headers,
     }
 
-    const req = http.request(options, (res) => {
+    const req = http.request(requestOptions, (res) => {
       let data = ''
       res.on('data', (chunk) => { data += chunk })
       res.on('end', () => {
@@ -116,8 +118,31 @@ function makeRequest(
     })
 
     req.on('error', reject)
-    req.end()
+    req.end(options.body)
   })
+}
+
+/**
+ * Start an OAuth flow the same way the API gateway calls auth-service: an
+ * authenticated POST that carries the gateway-supplied creator id header.
+ */
+function startConnect(
+  server: http.Server,
+  platform: string,
+  creatorId?: string
+): Promise<TestResponse> {
+  return makeRequest(server, 'POST', `/auth/${platform}/connect`, {
+    headers: creatorId ? { 'x-creator-id': creatorId } : undefined,
+  })
+}
+
+function authorizationUrl(res: TestResponse): string {
+  return (res.body as { url?: string }).url ?? ''
+}
+
+function stateFromConnect(connectRes: TestResponse): string {
+  const url = authorizationUrl(connectRes)
+  return new URL(url).searchParams.get('state') ?? ''
 }
 
 function startServer(): Promise<http.Server> {
@@ -181,55 +206,91 @@ describe('OAuth 2.0 integration — connect flow (Req 6.1)', () => {
   })
 
   it.each(PLATFORMS)(
-    '%s: GET /auth/:platform/connect redirects to platform authorization URL',
+    '%s: POST /auth/:platform/connect returns the platform authorization URL',
     async (platform) => {
-      const res = await makeRequest(server, 'GET', `/auth/${platform}/connect?creator_id=creator-test-1`)
+      const res = await startConnect(server, platform, 'creator-test-1')
 
-      // Should redirect (302) to the platform's OAuth authorization URL
-      expect(res.status).toBe(302)
-      expect(res.headers.location).toBeDefined()
-
-      const location = res.headers.location as string
+      expect(res.status).toBe(200)
+      const location = new URL(authorizationUrl(res))
 
       const expectedPrefixes: Record<Platform, string> = {
-        tiktok: 'https://www.tiktok.com/auth/authorize/',
-        instagram: 'https://www.facebook.com/v18.0/dialog/oauth',
+        tiktok: 'https://www.tiktok.com/v2/auth/authorize/',
+        instagram: 'https://www.facebook.com/v23.0/dialog/oauth',
         youtube: 'https://accounts.google.com/o/oauth2/v2/auth',
         linkedin: 'https://www.linkedin.com/oauth/v2/authorization',
-        facebook: 'https://www.facebook.com/v18.0/dialog/oauth',
+        facebook: 'https://www.facebook.com/v23.0/dialog/oauth',
       }
 
-      expect(location).toContain(expectedPrefixes[platform])
+      expect(`${location.origin}${location.pathname}`).toBe(expectedPrefixes[platform])
     }
   )
 
   it.each(PLATFORMS)(
     '%s: connect URL includes required OAuth parameters',
     async (platform) => {
-      const res = await makeRequest(server, 'GET', `/auth/${platform}/connect?creator_id=creator-test-1`)
+      const res = await startConnect(server, platform, 'creator-test-1')
 
-      expect(res.status).toBe(302)
-      const location = new URL(res.headers.location as string)
+      expect(res.status).toBe(200)
+      const location = new URL(authorizationUrl(res))
 
       expect(location.searchParams.get('response_type')).toBe('code')
       expect(location.searchParams.get('state')).toBeTruthy()
       expect(location.searchParams.get('scope')).toBeTruthy()
       expect(location.searchParams.get('redirect_uri')).toContain(`/auth/${platform}/callback`)
+      if (platform === 'tiktok') {
+        expect(location.searchParams.has('client_key')).toBe(true)
+        expect(location.searchParams.has('client_id')).toBe(false)
+      } else {
+        expect(location.searchParams.has('client_id')).toBe(true)
+      }
     }
   )
 
+  it('uses OAUTH_CALLBACK_BASE_URL for the provider redirect_uri', async () => {
+    const previous = process.env.OAUTH_CALLBACK_BASE_URL
+    process.env.OAUTH_CALLBACK_BASE_URL = 'https://api.example.test/'
+    try {
+      const res = await startConnect(server, 'youtube', 'creator-test-1')
+      expect(res.status).toBe(200)
+      const location = new URL(authorizationUrl(res))
+      expect(location.searchParams.get('redirect_uri')).toBe(
+        'https://api.example.test/auth/youtube/callback'
+      )
+    } finally {
+      if (previous === undefined) delete process.env.OAUTH_CALLBACK_BASE_URL
+      else process.env.OAUTH_CALLBACK_BASE_URL = previous
+    }
+  })
+
+  it('returns 503 when OAuth credentials are not configured in production mode', async () => {
+    const previousStub = process.env.STUB_OAUTH
+    const previousClientId = process.env.TIKTOK_CLIENT_ID
+    process.env.STUB_OAUTH = 'false'
+    delete process.env.TIKTOK_CLIENT_ID
+    try {
+      const res = await startConnect(server, 'tiktok', 'creator-test-1')
+      expect(res.status).toBe(503)
+      expect((res.body as { error: string }).error).toMatch(/not configured/i)
+    } finally {
+      if (previousStub === undefined) delete process.env.STUB_OAUTH
+      else process.env.STUB_OAUTH = previousStub
+      if (previousClientId === undefined) delete process.env.TIKTOK_CLIENT_ID
+      else process.env.TIKTOK_CLIENT_ID = previousClientId
+    }
+  })
+
   it('returns 400 for unsupported platform', async () => {
-    const res = await makeRequest(server, 'GET', '/auth/twitter/connect?creator_id=creator-test-1')
+    const res = await startConnect(server, 'twitter', 'creator-test-1')
 
     expect(res.status).toBe(400)
     expect((res.body as { error: string }).error).toMatch(/unsupported platform/i)
   })
 
-  it('returns 400 when creator_id is missing', async () => {
-    const res = await makeRequest(server, 'GET', '/auth/tiktok/connect')
+  it('returns 401 when the gateway creator identity is missing', async () => {
+    const res = await startConnect(server, 'tiktok')
 
-    expect(res.status).toBe(400)
-    expect((res.body as { error: string }).error).toMatch(/creator_id/i)
+    expect(res.status).toBe(401)
+    expect((res.body as { error: string }).error).toMatch(/creator/i)
   })
 })
 
@@ -251,10 +312,10 @@ describe('OAuth 2.0 integration — callback / token exchange (Req 6.1, 6.2)', (
     '%s: callback exchanges code for tokens and creates Channel record',
     async (platform) => {
       // Step 1: initiate connect to register state
-      const connectRes = await makeRequest(server, 'GET', `/auth/${platform}/connect?creator_id=creator-test-1`)
-      expect(connectRes.status).toBe(302)
+      const connectRes = await startConnect(server, platform, 'creator-test-1')
+      expect(connectRes.status).toBe(200)
 
-      const state = new URL(connectRes.headers.location as string).searchParams.get('state')!
+      const state = stateFromConnect(connectRes)
       expect(state).toBeTruthy()
 
       // Step 2: simulate callback with the state and a mock code
@@ -280,8 +341,8 @@ describe('OAuth 2.0 integration — callback / token exchange (Req 6.1, 6.2)', (
   it.each(PLATFORMS)(
     '%s: Channel record contains no plaintext credentials — only token_vault_key (Req 6.2)',
     async (platform) => {
-      const connectRes = await makeRequest(server, 'GET', `/auth/${platform}/connect?creator_id=creator-test-2`)
-      const state = new URL(connectRes.headers.location as string).searchParams.get('state')!
+      const connectRes = await startConnect(server, platform, 'creator-test-2')
+      const state = stateFromConnect(connectRes)
 
       const callbackRes = await makeRequest(
         server,
@@ -308,8 +369,8 @@ describe('OAuth 2.0 integration — callback / token exchange (Req 6.1, 6.2)', (
   it.each(PLATFORMS)(
     '%s: tokens are stored in vault under the channel vault key',
     async (platform) => {
-      const connectRes = await makeRequest(server, 'GET', `/auth/${platform}/connect?creator_id=creator-test-3`)
-      const state = new URL(connectRes.headers.location as string).searchParams.get('state')!
+      const connectRes = await startConnect(server, platform, 'creator-test-3')
+      const state = stateFromConnect(connectRes)
 
       const callbackRes = await makeRequest(
         server,
@@ -341,8 +402,8 @@ describe('OAuth 2.0 integration — callback / token exchange (Req 6.1, 6.2)', (
   })
 
   it('callback redirects with an error when code is missing', async () => {
-    const connectRes = await makeRequest(server, 'GET', '/auth/tiktok/connect?creator_id=creator-test-4')
-    const state = new URL(connectRes.headers.location as string).searchParams.get('state')!
+    const connectRes = await startConnect(server, 'tiktok', 'creator-test-4')
+    const state = stateFromConnect(connectRes)
 
     const res = await makeRequest(server, 'GET', `/auth/tiktok/callback?state=${state}`)
 
@@ -524,7 +585,7 @@ describe('OAuth 2.0 integration — per-platform channel limit (Req 6.6)', () =>
       Array.from({ length: 10 }, (_, i) => seedChannel('tiktok', { id: `channel-tiktok-limit-${i}` }))
     )
 
-    const res = await makeRequest(server, 'GET', '/auth/tiktok/connect?creator_id=creator-at-limit')
+    const res = await startConnect(server, 'tiktok', 'creator-at-limit')
 
     expect(res.status).toBe(422)
     expect((res.body as { error: string }).error).toMatch(/maximum/i)

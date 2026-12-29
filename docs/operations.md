@@ -12,11 +12,47 @@ as plain environment variables.
 | `postpilot-database-url` | `DATABASE_URL` | all services |
 | `postpilot-jwt-secret` | `JWT_SECRET`, `NEXTAUTH_SECRET` | api-gateway, web |
 | `postpilot-openrouter-api-key` | `OPENROUTER_API_KEY` | analytics-engine, repurposing-engine |
+| `postpilot-tiktok-client-secret` | `TIKTOK_CLIENT_SECRET` | auth-service, publishing-service |
+| `postpilot-instagram-client-secret` | `INSTAGRAM_CLIENT_SECRET` | auth-service, publishing-service |
+| `postpilot-facebook-client-secret` | `FACEBOOK_CLIENT_SECRET` | auth-service, publishing-service |
+| `postpilot-linkedin-client-secret` | `LINKEDIN_CLIENT_SECRET` | auth-service, publishing-service |
+| `postpilot-youtube-client-secret` | `YOUTUBE_CLIENT_SECRET` | auth-service, publishing-service |
 
 `scripts/deploy-gcp.sh` creates or updates the secret versions from the values
 passed to it before deploying, and references them with `--set-secrets`. The
 runtime service account has `roles/secretmanager.secretAccessor`; the deploy
 service account has `roles/secretmanager.admin`.
+
+The OAuth client secrets are optional: if an input value is empty the secret is
+skipped and that platform's `POST /auth/:platform/connect` responds with `503`
+instead of redirecting with an empty client id. Client IDs are non-sensitive
+and are set as plain Cloud Run environment variables.
+
+## Channel OAuth (connect / callback)
+
+`auth-service` handles OAuth; the API gateway is the only internet-facing API
+service. `scripts/deploy-gcp.sh` configures it as follows:
+
+- `POST /auth/:platform/connect` is authenticated by the gateway (JWT). The
+  browser calls it with `Authorization: Bearer <jwt>`; the gateway overwrites
+  `x-creator-id` from the token before forwarding, so a caller cannot bind a
+  social account to another creator.
+- `GET /auth/:platform/callback` is public (providers redirect browsers there)
+  and is reachable through the gateway.
+- `OAUTH_CALLBACK_BASE_URL` is the public gateway URL
+  (`https://api-gateway-<project-number>.<region>.run.app` by default) used to
+  construct the provider `redirect_uri`.
+- `OAUTH_STATE_PROVIDER=redis` stores the OAuth CSRF state in Memorystore, so
+  the callback succeeds even when it lands on a different Cloud Run replica.
+- `VAULT_PROVIDER` is intentionally unset, so tokens are written to the shared
+  PostgreSQL `channel_tokens` table. `publishing-service` and
+  `analytics-engine` read tokens from that table; they cannot read GCP Secret
+  Manager entries.
+- `META_GRAPH_API_VERSION` defaults to `v23.0` for auth-service and
+  publishing-service.
+
+See [`docs/channel-oauth.md`](./channel-oauth.md) for the GitHub secrets,
+redirect URIs per provider, and required developer-app setup.
 
 Rotate a secret by updating the source value (for example the GitHub Actions
 secret) and re-running the deploy, or directly:

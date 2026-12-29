@@ -110,9 +110,18 @@ Key variables:
 | `NEXTAUTH_SECRET` | apps/web | NextAuth session/JWT secret (falls back to `JWT_SECRET`) |
 | `NEXTAUTH_URL` | apps/web | Public URL of the web app |
 | `WEB_APP_URL` | auth-service | Base URL of the web app (OAuth callback redirects, verification/reset links) |
+| `OAUTH_CALLBACK_BASE_URL` | auth-service | Public API gateway base URL used to build provider `redirect_uri` values |
+| `OAUTH_STATE_PROVIDER` | auth-service | Set to `redis` in production so OAuth CSRF state is shared across replicas |
+| `META_GRAPH_API_VERSION` | auth-service, publishing-service | Meta Graph API version (default: `v23.0`) |
+| `TIKTOK_CLIENT_ID` / `TIKTOK_CLIENT_SECRET` | auth-service, publishing-service | TikTok Login Kit app credentials (`client_key` / secret) |
+| `INSTAGRAM_CLIENT_ID` / `INSTAGRAM_CLIENT_SECRET` | auth-service, publishing-service | Meta app credentials for Instagram Business login |
+| `FACEBOOK_CLIENT_ID` / `FACEBOOK_CLIENT_SECRET` | auth-service, publishing-service | Meta app credentials for Facebook Page login |
+| `LINKEDIN_CLIENT_ID` / `LINKEDIN_CLIENT_SECRET` | auth-service, publishing-service | LinkedIn app credentials (OpenID Connect + Share on LinkedIn) |
+| `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET` | auth-service, publishing-service | Google OAuth 2.0 web client credentials for YouTube |
+| `YOUTUBE_API_KEY` | publishing-service | YouTube Data API key used to fetch video metrics |
 | `NEXT_PUBLIC_API_URL` | apps/web | API Gateway URL |
 | `GCP_PROJECT_ID` | auth-service | Google Cloud Project ID (used by Secret Manager) |
-| `VAULT_PROVIDER` | auth-service | Vault provider ('gcp' for Secret Manager, 'memory' for dev) |
+| `VAULT_PROVIDER` | auth-service | Leave unset to use the shared PostgreSQL `channel_tokens` table (`gcp` = Secret Manager, not readable by publishing/analytics) |
 
 ## Running Tests
 

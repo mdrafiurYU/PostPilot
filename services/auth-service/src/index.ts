@@ -11,9 +11,12 @@ import type { Platform } from '@postpilot/types'
 import { SignupRequestSchema, LoginRequestSchema } from '@postpilot/contracts'
 import bcrypt from 'bcryptjs'
 import {
+  buildAuthorizationUrl,
   getOAuthConfig,
   exchangeCodeForTokens,
   revokeTokenOnPlatform,
+  isOAuthStubMode,
+  OAuthAdapterError,
 } from './platformAdapters.js'
 import { storeTokens, getTokens, deleteTokens } from './vault.js'
 import {
@@ -83,7 +86,30 @@ const VALID_PLATFORMS = new Set<Platform>([
 
 const MAX_CHANNELS_PER_PLATFORM = 10
 
+const PLATFORM_LABELS: Record<Platform, string> = {
+  tiktok: 'TikTok',
+  instagram: 'Instagram',
+  youtube: 'YouTube',
+  linkedin: 'LinkedIn',
+  facebook: 'Facebook',
+}
+
 const WEB_APP_URL = process.env.WEB_APP_URL ?? 'http://localhost:3001'
+
+/**
+ * Public base URL that OAuth providers redirect back to. In production this
+ * must be the API gateway (the only internet-facing API service), because the
+ * provider redirects the user's browser here directly.
+ */
+function oauthCallbackBaseUrl(): string {
+  const base =
+    process.env.OAUTH_CALLBACK_BASE_URL ?? process.env.BASE_URL ?? 'http://localhost:3004'
+  return base.replace(/\/+$/, '')
+}
+
+function oauthRedirectUri(platform: Platform): string {
+  return `${oauthCallbackBaseUrl()}/auth/${platform}/callback`
+}
 
 /** Redirect the browser back to the web app's OAuth callback page. */
 function webCallbackRedirect(
@@ -446,44 +472,43 @@ app.post('/auth/resend-verification', async (req: Request, res: Response) => {
   return res.status(200).json(generic)
 })
 
-// ─── GET /auth/:platform/connect ───────────────────────────────────────────
-// Redirects the creator to the platform's OAuth authorization URL.
-// Query params: creator_id (required), state (optional)
-app.get('/auth/:platform/connect', async (req: Request, res: Response) => {
+// ─── POST /auth/:platform/connect ──────────────────────────────────────────
+// Returns the platform's OAuth authorization URL for the authenticated creator.
+// The creator id comes from the gateway's signed x-creator-id header so a
+// caller cannot bind a channel to someone else's account.
+app.post('/auth/:platform/connect', async (req: Request, res: Response) => {
   const { platform } = req.params
-  const { creator_id, state: providedState } = req.query as Record<string, string | undefined>
+  const headerCreatorId = req.headers['x-creator-id']
+  const creatorId = typeof headerCreatorId === 'string' ? headerCreatorId : ''
 
   if (!isPlatform(platform)) {
     return res.status(400).json({ error: `Unsupported platform: ${platform}` })
   }
 
-  if (!creator_id) {
-    return res.status(400).json({ error: 'creator_id is required' })
+  if (!creatorId) {
+    return res.status(401).json({ error: 'Missing creator identity' })
   }
 
   // Enforce per-platform channel limit
-  const existing = await getChannelsByCreatorAndPlatform(creator_id, platform)
+  const existing = await getChannelsByCreatorAndPlatform(creatorId, platform)
   if (existing.length >= MAX_CHANNELS_PER_PLATFORM) {
     return res.status(422).json({
       error: `Maximum of ${MAX_CHANNELS_PER_PLATFORM} channels per platform reached`,
     })
   }
 
-  const state = providedState ?? crypto.randomUUID()
-  await setOAuthState(state, { creatorId: creator_id, platform })
-
   const config = getOAuthConfig(platform)
-  const redirectUri = `${process.env.BASE_URL ?? 'http://localhost:3004'}/auth/${platform}/callback`
+  if (!isOAuthStubMode() && (!config.clientId || !config.clientSecret)) {
+    return res.status(503).json({
+      error: `${PLATFORM_LABELS[platform]} OAuth is not configured yet. Add the app credentials on the server and try again.`,
+    })
+  }
 
-  const params = new URLSearchParams({
-    client_id: config.clientId,
-    redirect_uri: redirectUri,
-    scope: config.scopes.join(' '),
-    response_type: 'code',
-    state,
-  })
+  const state = crypto.randomUUID()
+  await setOAuthState(state, { creatorId, platform })
 
-  return res.redirect(`${config.authorizationUrl}?${params.toString()}`)
+  const url = buildAuthorizationUrl(config, state, oauthRedirectUri(platform))
+  return res.status(200).json({ url })
 })
 
 // ─── GET /auth/:platform/callback ──────────────────────────────────────────
@@ -515,14 +540,16 @@ app.get('/auth/:platform/callback', async (req: Request, res: Response) => {
   }
 
   const config = getOAuthConfig(platform)
-  const redirectUri = `${process.env.BASE_URL ?? 'http://localhost:3004'}/auth/${platform}/callback`
+  const redirectUri = oauthRedirectUri(platform)
 
   let tokenResponse: Awaited<ReturnType<typeof exchangeCodeForTokens>>
   try {
     tokenResponse = await exchangeCodeForTokens(platform, config, code, redirectUri)
   } catch (err) {
     logger.error({ err, platform }, 'OAuth token exchange failed')
-    return webCallbackRedirect(res, platform, { error: 'OAuth token exchange failed' })
+    const message =
+      err instanceof OAuthAdapterError ? err.message : 'OAuth token exchange failed'
+    return webCallbackRedirect(res, platform, { error: message })
   }
 
   const channelId = crypto.randomUUID()
@@ -530,26 +557,34 @@ app.get('/auth/:platform/callback', async (req: Request, res: Response) => {
   const now = new Date()
   const expiresAt = new Date(tokenResponse.expires_at)
 
-  // Store tokens in vault — never in the DB
-  await storeTokens(vaultKey, {
-    access_token: tokenResponse.access_token,
-    refresh_token: tokenResponse.refresh_token,
-    expires_at: tokenResponse.expires_at,
-  })
+  let channel
+  try {
+    // Store tokens in the vault — never in the channels table.
+    await storeTokens(vaultKey, {
+      access_token: tokenResponse.access_token,
+      refresh_token: tokenResponse.refresh_token,
+      expires_at: tokenResponse.expires_at,
+    })
 
-  const channel = await insertChannel({
-    id: channelId,
-    creator_id: stateData.creatorId,
-    platform,
-    platform_user_id: tokenResponse.platform_user_id,
-    platform_username: tokenResponse.platform_username,
-    token_vault_key: vaultKey,
-    token_expires_at: expiresAt,
-    status: 'active',
-    post_count: 0,
-    created_at: now,
-    updated_at: now,
-  })
+    channel = await insertChannel({
+      id: channelId,
+      creator_id: stateData.creatorId,
+      platform,
+      platform_user_id: tokenResponse.platform_user_id,
+      platform_username: tokenResponse.platform_username,
+      token_vault_key: vaultKey,
+      token_expires_at: expiresAt,
+      status: 'active',
+      post_count: 0,
+      created_at: now,
+      updated_at: now,
+    })
+  } catch (err) {
+    logger.error({ err, platform, creatorId: stateData.creatorId }, 'failed to save connected channel')
+    return webCallbackRedirect(res, platform, {
+      error: 'Failed to save the channel connection. Please try again.',
+    })
+  }
 
   return webCallbackRedirect(res, platform, {
     connected: '1',

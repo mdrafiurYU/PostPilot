@@ -89,10 +89,21 @@ describe('API Gateway — auth middleware', () => {
     expect(res.status).toBe(200)
   })
 
-  it('allows /auth/:platform/connect without a token', async () => {
-    const res = await request(app).get('/auth/tiktok/connect')
-    // Proxy mock returns 200 — no 401
+  it('requires authentication for /auth/:platform/connect', async () => {
+    const res = await request(app).post('/auth/tiktok/connect')
+    expect(res.status).toBe(401)
+  })
+
+  it('forwards the authenticated creator id to /auth/:platform/connect', async () => {
+    proxiedRequests.length = 0
+    const token = makeToken({ sub: 'creator-7', creator_id: 'creator-7' })
+    const res = await request(app)
+      .post('/auth/tiktok/connect')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-creator-id', 'spoofed-creator')
+
     expect(res.status).toBe(200)
+    expect(proxiedRequests[0]?.headers['x-creator-id']).toBe('creator-7')
   })
 
   it('allows /auth/:platform/callback without a token', async () => {

@@ -75,6 +75,60 @@ function isStubMode(): boolean {
   return process.env.NODE_ENV !== 'production' || process.env.STUB_OAUTH === 'true'
 }
 
+const DEFAULT_META_GRAPH_VERSION = 'v23.0'
+const META_LONG_LIVED_TOKEN_TTL_SECONDS = 60 * 24 * 60 * 60
+
+function metaGraphUrl(path: string): string {
+  const version = process.env.META_GRAPH_API_VERSION ?? DEFAULT_META_GRAPH_VERSION
+  return `https://graph.facebook.com/${version}/${path.replace(/^\//, '')}`
+}
+
+interface MetaPage {
+  id?: string
+  name?: string
+  access_token?: string
+  instagram_business_account?: { id?: string; username?: string }
+}
+
+/**
+ * Meta channel tokens are Page tokens derived from a long-lived user token.
+ * Re-resolve the Page token for the linked account using the stored user token.
+ */
+async function refreshMetaPageToken(
+  platform: 'instagram' | 'facebook',
+  channel: Channel,
+  userAccessToken: string,
+): Promise<OAuthTokens> {
+  if (!userAccessToken) {
+    throw new PlatformApiError(401, `${platform} token refresh requires a Meta user token`)
+  }
+  const fields =
+    platform === 'instagram'
+      ? 'id,name,access_token,instagram_business_account{id,username}'
+      : 'id,name,access_token'
+  const params = new URLSearchParams({ fields, limit: '100', access_token: userAccessToken })
+  const res = await platformFetch(`${metaGraphUrl('me/accounts')}?${params.toString()}`)
+  if (!res.ok) {
+    throw new PlatformApiError(res.status, `${platform} token refresh failed`)
+  }
+  const data = (await res.json()) as { data?: MetaPage[] }
+  const pages = data.data ?? []
+  const page = pages.find((p) => {
+    if (!p.access_token) return false
+    return platform === 'instagram'
+      ? p.instagram_business_account?.id === channel.platform_user_id
+      : p.id === channel.platform_user_id
+  })
+  if (!page?.access_token) {
+    throw new PlatformApiError(401, `${platform} Page is no longer available; re-authentication required`)
+  }
+  return {
+    access_token: page.access_token,
+    refresh_token: userAccessToken,
+    expires_at: Date.now() + META_LONG_LIVED_TOKEN_TTL_SECONDS * 1000,
+  }
+}
+
 // ─── TikTok Adapter ────────────────────────────────────────────────────────
 
 class TikTokAdapter implements PlatformAdapter {
@@ -122,14 +176,14 @@ class TikTokAdapter implements PlatformAdapter {
       }
     }
 
-    // Production: POST https://open-api.tiktok.com/oauth/refresh_token/
-    const res = await platformFetch('https://open-api.tiktok.com/oauth/refresh_token/', {
+    // Production: POST https://open.tiktokapis.com/v2/oauth/token/
+    const res = await platformFetch('https://open.tiktokapis.com/v2/oauth/token/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'refresh_token',
         refresh_token: refreshToken,
-        client_id: process.env.TIKTOK_CLIENT_ID ?? '',
+        client_key: process.env.TIKTOK_CLIENT_ID ?? '',
         client_secret: process.env.TIKTOK_CLIENT_SECRET ?? '',
       }).toString(),
     })
@@ -138,7 +192,16 @@ class TikTokAdapter implements PlatformAdapter {
       throw new PlatformApiError(res.status, `TikTok token refresh failed`)
     }
 
-    const data = await res.json() as { access_token: string; refresh_token?: string; expires_in?: number }
+    const raw = await res.json() as {
+      access_token?: string
+      refresh_token?: string
+      expires_in?: number
+      data?: { access_token?: string; refresh_token?: string; expires_in?: number }
+    }
+    const data = raw.data ?? raw
+    if (!data.access_token) {
+      throw new PlatformApiError(502, 'TikTok token refresh returned no access_token')
+    }
     return {
       access_token: data.access_token,
       refresh_token: data.refresh_token ?? refreshToken,
@@ -152,8 +215,8 @@ class TikTokAdapter implements PlatformAdapter {
       return
     }
 
-    // Production: POST https://open-api.tiktok.com/oauth/revoke/
-    await platformFetch('https://open-api.tiktok.com/oauth/revoke/', {
+    // Production: POST https://open.tiktokapis.com/v2/oauth/revoke/
+    await platformFetch('https://open.tiktokapis.com/v2/oauth/revoke/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_key: process.env.TIKTOK_CLIENT_ID ?? '', token: accessToken }).toString(),
@@ -200,10 +263,10 @@ class InstagramAdapter implements PlatformAdapter {
       }
     }
 
-    // Production: POST https://graph.facebook.com/v18.0/{ig-user-id}/media + publish
+    // Production: POST https://graph.facebook.com/v23.0/{ig-user-id}/media + publish
     const igUserId = channel.platform_user_id
     const res = await platformFetch(
-      `https://graph.facebook.com/v18.0/${igUserId}/media`,
+      metaGraphUrl(`${igUserId}/media`),
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -225,7 +288,7 @@ class InstagramAdapter implements PlatformAdapter {
 
     // Second step: publish the media
     const publishRes = await platformFetch(
-      `https://graph.facebook.com/v18.0/${igUserId}/media_publish`,
+      metaGraphUrl(`${igUserId}/media_publish`),
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -257,21 +320,8 @@ class InstagramAdapter implements PlatformAdapter {
       }
     }
 
-    // Production: GET https://graph.facebook.com/v18.0/oauth/access_token (long-lived token exchange)
-    const res = await platformFetch(
-      `https://graph.facebook.com/v18.0/oauth/access_token?grant_type=fb_exchange_token&fb_exchange_token=${refreshToken}&client_id=${process.env.INSTAGRAM_CLIENT_ID}&client_secret=${process.env.INSTAGRAM_CLIENT_SECRET}`,
-    )
-
-    if (!res.ok) {
-      throw new PlatformApiError(res.status, `Instagram token refresh failed`)
-    }
-
-    const data = (await res.json()) as { access_token: string; expires_in?: number }
-    return {
-      access_token: data.access_token,
-      refresh_token: refreshToken,
-      expires_at: Date.now() + (data.expires_in ?? 3600) * 1000,
-    }
+    // Production: re-resolve a fresh Page token for the linked Instagram account.
+    return refreshMetaPageToken('instagram', channel, refreshToken)
   }
 
   async revokeToken(channel: Channel, accessToken: string): Promise<void> {
@@ -280,8 +330,8 @@ class InstagramAdapter implements PlatformAdapter {
       return
     }
 
-    // Production: DELETE https://graph.facebook.com/v18.0/me/permissions
-    await platformFetch(`https://graph.facebook.com/v18.0/me/permissions?access_token=${accessToken}`, {
+    // Production: DELETE https://graph.facebook.com/v23.0/me/permissions
+    await platformFetch(`${metaGraphUrl('me/permissions')}?access_token=${accessToken}`, {
       method: 'DELETE',
     })
   }
@@ -292,9 +342,9 @@ class InstagramAdapter implements PlatformAdapter {
       return { views: 0, likes: 0, comments: 0, shares: 0, engagement_rate: 0 }
     }
 
-    // Production: GET https://graph.facebook.com/v18.0/{media-id}/insights
+    // Production: GET https://graph.facebook.com/v23.0/{media-id}/insights
     const res = await platformFetch(
-      `https://graph.facebook.com/v18.0/${post.platform_post_id}/insights?metric=impressions,reach,likes,comments,shares&access_token=${tokens.access_token}`,
+      `${metaGraphUrl(`${post.platform_post_id}/insights`)}?metric=impressions,reach,likes,comments,shares&access_token=${tokens.access_token}`,
     )
 
     if (!res.ok) {
@@ -575,9 +625,9 @@ class FacebookAdapter implements PlatformAdapter {
       }
     }
 
-    // Production: POST https://graph.facebook.com/v18.0/{page-id}/videos or /feed
+    // Production: POST https://graph.facebook.com/v23.0/{page-id}/videos or /feed
     const res = await platformFetch(
-      `https://graph.facebook.com/v18.0/${channel.platform_user_id}/feed`,
+      metaGraphUrl(`${channel.platform_user_id}/feed`),
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -609,21 +659,8 @@ class FacebookAdapter implements PlatformAdapter {
       }
     }
 
-    // Production: GET https://graph.facebook.com/v18.0/oauth/access_token (long-lived token)
-    const res = await platformFetch(
-      `https://graph.facebook.com/v18.0/oauth/access_token?grant_type=fb_exchange_token&fb_exchange_token=${refreshToken}&client_id=${process.env.FACEBOOK_CLIENT_ID}&client_secret=${process.env.FACEBOOK_CLIENT_SECRET}`,
-    )
-
-    if (!res.ok) {
-      throw new PlatformApiError(res.status, `Facebook token refresh failed`)
-    }
-
-    const data = (await res.json()) as { access_token: string; expires_in?: number }
-    return {
-      access_token: data.access_token,
-      refresh_token: refreshToken,
-      expires_at: Date.now() + (data.expires_in ?? 3600) * 1000,
-    }
+    // Production: re-resolve a fresh Page token for the linked Facebook Page.
+    return refreshMetaPageToken('facebook', channel, refreshToken)
   }
 
   async revokeToken(channel: Channel, accessToken: string): Promise<void> {
@@ -632,8 +669,8 @@ class FacebookAdapter implements PlatformAdapter {
       return
     }
 
-    // Production: DELETE https://graph.facebook.com/v18.0/me/permissions
-    await platformFetch(`https://graph.facebook.com/v18.0/me/permissions?access_token=${accessToken}`, {
+    // Production: DELETE https://graph.facebook.com/v23.0/me/permissions
+    await platformFetch(`${metaGraphUrl('me/permissions')}?access_token=${accessToken}`, {
       method: 'DELETE',
     })
   }
@@ -644,9 +681,9 @@ class FacebookAdapter implements PlatformAdapter {
       return { views: 0, likes: 0, comments: 0, shares: 0, engagement_rate: 0 }
     }
 
-    // Production: GET https://graph.facebook.com/v18.0/{post-id}/insights
+    // Production: GET https://graph.facebook.com/v23.0/{post-id}/insights
     const res = await platformFetch(
-      `https://graph.facebook.com/v18.0/${post.platform_post_id}/insights?metric=post_engagement,post_impressions&access_token=${tokens.access_token}`,
+      `${metaGraphUrl(`${post.platform_post_id}/insights`)}?metric=post_engagement,post_impressions&access_token=${tokens.access_token}`,
     )
 
     if (!res.ok) {

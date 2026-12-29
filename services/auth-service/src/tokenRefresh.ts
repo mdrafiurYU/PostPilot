@@ -42,7 +42,12 @@ export async function refreshAccessToken(channel: Channel): Promise<void> {
   const config = getOAuthConfig(channel.platform)
   const tokens = await getTokens(channel.token_vault_key)
 
-  const result = await refreshOAuthToken(channel.platform, config, tokens.refresh_token)
+  const result = await refreshOAuthToken(
+    channel.platform,
+    config,
+    tokens.refresh_token,
+    channel.platform_user_id,
+  )
 
   if ('error' in result) {
     // 401/403 means the refresh token is revoked or expired

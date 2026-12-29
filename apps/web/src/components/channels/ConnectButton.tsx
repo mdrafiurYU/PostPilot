@@ -1,6 +1,7 @@
 'use client'
 
 import { canConnectChannel } from '@/lib/validation'
+import { useChannelConnect } from '@/hooks/useChannelConnect'
 import { Button } from '@/components/ui/button'
 import type { Platform } from '@/types'
 
@@ -21,19 +22,24 @@ const PLATFORM_LABELS: Record<Platform, string> = {
 export default function ConnectButton({ platform, channelCount, creatorId }: ConnectButtonProps) {
   const withinLimit = canConnectChannel(channelCount)
   const canConnect = withinLimit && !!creatorId
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000'
   const label = PLATFORM_LABELS[platform]
-
-  function handleClick() {
-    if (!creatorId) return
-    window.location.href = `${apiUrl}/auth/${platform}/connect?creator_id=${encodeURIComponent(creatorId)}`
-  }
+  const { connect, isConnecting, error } = useChannelConnect(platform)
 
   return (
     <div className="flex flex-col gap-1">
-      <Button variant={canConnect ? 'default' : 'outline'} onClick={handleClick} disabled={!canConnect}>
-        Connect {label}
+      <Button
+        type="button"
+        variant={canConnect ? 'default' : 'outline'}
+        onClick={connect}
+        disabled={!canConnect || isConnecting}
+      >
+        {isConnecting ? `Connecting ${label}…` : `Connect ${label}`}
       </Button>
+      {error && (
+        <p className="max-w-xs text-xs text-red-600" role="alert">
+          {error}
+        </p>
+      )}
       {!withinLimit && (
         <p className="text-xs text-gray-500">
           Per-platform limit of 10 channels reached for {label}.

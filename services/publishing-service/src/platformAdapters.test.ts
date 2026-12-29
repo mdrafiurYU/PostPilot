@@ -110,7 +110,7 @@ describe('platformAdapters', () => {
       fetchMock.mockResolvedValueOnce(new Response(null, { status: 200 }))
       await adapter.revokeToken(channel, tokens.access_token)
       expect(fetchMock).toHaveBeenCalledWith(
-        'https://open-api.tiktok.com/oauth/revoke/',
+        'https://open.tiktokapis.com/v2/oauth/revoke/',
         expect.objectContaining({ method: 'POST' }),
       )
 
@@ -218,6 +218,60 @@ describe('platformAdapters', () => {
       const metrics = await adapter.getMetrics(post, channel, tokens)
       expect(metrics.views).toBe(1000)
       expect(metrics.engagement_rate).toBeCloseTo(0.05)
+    })
+
+    it('InstagramAdapter refreshes by re-resolving the linked Page token', async () => {
+      const fetchMock = vi.spyOn(globalThis, 'fetch')
+      const adapter = getPlatformAdapter('instagram')
+      const channel = makeChannel('instagram', { platform_user_id: 'ig-99' })
+
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'page-42',
+                name: 'My Page',
+                access_token: 'fresh-page-token',
+                instagram_business_account: { id: 'ig-99', username: 'my_ig' },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+
+      const refreshed = await adapter.refreshToken(channel, 'long-user-token')
+      expect(refreshed.access_token).toBe('fresh-page-token')
+      expect(refreshed.refresh_token).toBe('long-user-token')
+      expect(String(fetchMock.mock.calls[0][0])).toContain(
+        'https://graph.facebook.com/v23.0/me/accounts?',
+      )
+    })
+
+    it('FacebookAdapter refreshes by re-resolving the Page token and fails if the Page is gone', async () => {
+      const fetchMock = vi.spyOn(globalThis, 'fetch')
+      const adapter = getPlatformAdapter('facebook')
+      const channel = makeChannel('facebook', { platform_user_id: 'page-42' })
+
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: [{ id: 'page-42', name: 'My Page', access_token: 'fresh-fb-page-token' }],
+          }),
+          { status: 200 },
+        ),
+      )
+      const refreshed = await adapter.refreshToken(channel, 'long-user-token')
+      expect(refreshed.access_token).toBe('fresh-fb-page-token')
+      expect(refreshed.refresh_token).toBe('long-user-token')
+
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: [] }), { status: 200 }),
+      )
+      await expect(adapter.refreshToken(channel, 'long-user-token')).rejects.toMatchObject({
+        statusCode: 401,
+      })
     })
 
     it('throws PlatformApiError with statusCode and Retry-After on HTTP errors', async () => {

@@ -14,15 +14,11 @@ export async function deleteChannel(id: string): Promise<void> {
   await apiClient.delete(`/channels/${id}`)
 }
 
-export function getAuthConnectUrl(platform: Platform, creatorId: string): string {
-  const base = `${process.env.NEXT_PUBLIC_API_URL}/auth/${platform}/connect`
-  return `${base}?creator_id=${encodeURIComponent(creatorId)}`
-}
-
-export async function handleOAuthCallback(
-  platform: Platform,
-  params: Record<string, string>
-): Promise<Channel> {
-  const res = await apiClient.get<{ channel: Channel }>(`/auth/${platform}/callback`, { params })
-  return res.data.channel
+/**
+ * Ask the API for a platform authorization URL. The request goes through the
+ * authenticated API client so the gateway can attach the creator identity.
+ */
+export async function startChannelConnect(platform: Platform): Promise<string> {
+  const res = await apiClient.post<{ url: string }>(`/auth/${platform}/connect`)
+  return res.data.url
 }

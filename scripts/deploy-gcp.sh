@@ -21,6 +21,15 @@
 #   CLOUDSQL_INSTANCES
 #   CLOUD_RUN_SA
 #   CORS_ORIGIN
+#   API_GATEWAY_URL        # public gateway URL for OAuth redirect_uri
+#   TIKTOK_CLIENT_ID / TIKTOK_CLIENT_SECRET
+#   INSTAGRAM_CLIENT_ID / INSTAGRAM_CLIENT_SECRET
+#   FACEBOOK_CLIENT_ID / FACEBOOK_CLIENT_SECRET
+#   LINKEDIN_CLIENT_ID / LINKEDIN_CLIENT_SECRET
+#   YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET
+#   YOUTUBE_API_KEY
+#   META_GRAPH_API_VERSION # default v23.0
+# Missing OAuth credentials disable that platform's connect flow gracefully.
 #
 # Use either a Serverless VPC Access connector (--vpc-connector) or
 # Direct VPC egress (--network + --subnet), not both.
@@ -55,6 +64,14 @@ DATABASE_URL_SECRET="${DATABASE_URL_SECRET:-postpilot-database-url}"
 JWT_SECRET_SECRET="${JWT_SECRET_SECRET:-postpilot-jwt-secret}"
 OPENROUTER_API_KEY_SECRET="${OPENROUTER_API_KEY_SECRET:-postpilot-openrouter-api-key}"
 
+# Channel OAuth app credentials. Client IDs are non-secret; client secrets live
+# in Secret Manager. Missing values simply disable that platform's connect flow.
+TIKTOK_CLIENT_SECRET_SECRET="${TIKTOK_CLIENT_SECRET_SECRET:-postpilot-tiktok-client-secret}"
+INSTAGRAM_CLIENT_SECRET_SECRET="${INSTAGRAM_CLIENT_SECRET_SECRET:-postpilot-instagram-client-secret}"
+YOUTUBE_CLIENT_SECRET_SECRET="${YOUTUBE_CLIENT_SECRET_SECRET:-postpilot-youtube-client-secret}"
+LINKEDIN_CLIENT_SECRET_SECRET="${LINKEDIN_CLIENT_SECRET_SECRET:-postpilot-linkedin-client-secret}"
+FACEBOOK_CLIENT_SECRET_SECRET="${FACEBOOK_CLIENT_SECRET_SECRET:-postpilot-facebook-client-secret}"
+
 upsert_secret() {
   local name="$1"
   local value="$2"
@@ -84,6 +101,19 @@ JWT_SECRET="${JWT_SECRET:?JWT_SECRET is required}"
 GCS_BUCKET="${GCS_BUCKET:?GCS_BUCKET is required}"
 OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
 
+TIKTOK_CLIENT_ID="${TIKTOK_CLIENT_ID:-}"
+TIKTOK_CLIENT_SECRET="${TIKTOK_CLIENT_SECRET:-}"
+INSTAGRAM_CLIENT_ID="${INSTAGRAM_CLIENT_ID:-}"
+INSTAGRAM_CLIENT_SECRET="${INSTAGRAM_CLIENT_SECRET:-}"
+YOUTUBE_CLIENT_ID="${YOUTUBE_CLIENT_ID:-}"
+YOUTUBE_CLIENT_SECRET="${YOUTUBE_CLIENT_SECRET:-}"
+YOUTUBE_API_KEY="${YOUTUBE_API_KEY:-}"
+LINKEDIN_CLIENT_ID="${LINKEDIN_CLIENT_ID:-}"
+LINKEDIN_CLIENT_SECRET="${LINKEDIN_CLIENT_SECRET:-}"
+FACEBOOK_CLIENT_ID="${FACEBOOK_CLIENT_ID:-}"
+FACEBOOK_CLIENT_SECRET="${FACEBOOK_CLIENT_SECRET:-}"
+META_GRAPH_API_VERSION="${META_GRAPH_API_VERSION:-}"
+
 #######################################
 # Sync secrets to Secret Manager
 #######################################
@@ -92,6 +122,11 @@ if [[ "${SYNC_SECRETS:-true}" == "true" ]]; then
   upsert_secret "${DATABASE_URL_SECRET}" "${DATABASE_URL}"
   upsert_secret "${JWT_SECRET_SECRET}" "${JWT_SECRET}"
   upsert_secret "${OPENROUTER_API_KEY_SECRET}" "${OPENROUTER_API_KEY}"
+  upsert_secret "${TIKTOK_CLIENT_SECRET_SECRET}" "${TIKTOK_CLIENT_SECRET}"
+  upsert_secret "${INSTAGRAM_CLIENT_SECRET_SECRET}" "${INSTAGRAM_CLIENT_SECRET}"
+  upsert_secret "${YOUTUBE_CLIENT_SECRET_SECRET}" "${YOUTUBE_CLIENT_SECRET}"
+  upsert_secret "${LINKEDIN_CLIENT_SECRET_SECRET}" "${LINKEDIN_CLIENT_SECRET}"
+  upsert_secret "${FACEBOOK_CLIENT_SECRET_SECRET}" "${FACEBOOK_CLIENT_SECRET}"
 fi
 
 #######################################
@@ -203,6 +238,23 @@ deploy_service() {
     analytics-engine|repurposing-engine)
       SECRET_ARGS+=("OPENROUTER_API_KEY=${OPENROUTER_API_KEY_SECRET}:latest")
       ;;
+    auth-service|publishing-service)
+      if [[ -n "${TIKTOK_CLIENT_SECRET}" ]]; then
+        SECRET_ARGS+=("TIKTOK_CLIENT_SECRET=${TIKTOK_CLIENT_SECRET_SECRET}:latest")
+      fi
+      if [[ -n "${INSTAGRAM_CLIENT_SECRET}" ]]; then
+        SECRET_ARGS+=("INSTAGRAM_CLIENT_SECRET=${INSTAGRAM_CLIENT_SECRET_SECRET}:latest")
+      fi
+      if [[ -n "${YOUTUBE_CLIENT_SECRET}" ]]; then
+        SECRET_ARGS+=("YOUTUBE_CLIENT_SECRET=${YOUTUBE_CLIENT_SECRET_SECRET}:latest")
+      fi
+      if [[ -n "${LINKEDIN_CLIENT_SECRET}" ]]; then
+        SECRET_ARGS+=("LINKEDIN_CLIENT_SECRET=${LINKEDIN_CLIENT_SECRET_SECRET}:latest")
+      fi
+      if [[ -n "${FACEBOOK_CLIENT_SECRET}" ]]; then
+        SECRET_ARGS+=("FACEBOOK_CLIENT_SECRET=${FACEBOOK_CLIENT_SECRET_SECRET}:latest")
+      fi
+      ;;
   esac
   local SECRETS_STRING
   SECRETS_STRING=$(IFS=, ; echo "${SECRET_ARGS[*]}")
@@ -261,15 +313,46 @@ deploy_service() {
       ;;
 
     auth-service)
-      local AUTH_URL WEB_URL
+      local AUTH_URL WEB_URL API_URL
       AUTH_URL=$(get_service_url auth-service)
       WEB_URL=$(get_service_url web)
+      API_URL="${API_GATEWAY_URL}"
+      if [[ -z "${API_URL}" ]]; then
+        if [[ -n "${PROJECT_NUMBER}" ]]; then
+          API_URL="https://api-gateway-${PROJECT_NUMBER}.${GCP_REGION}.run.app"
+        else
+          API_URL=$(get_service_url api-gateway)
+        fi
+      fi
+      # Tokens are written to the shared PostgreSQL channel_tokens table (the
+      # default vault, same as publishing-service and analytics-engine). The
+      # OAuth callback is served by the public API gateway, not this internal
+      # service, and OAuth state lives in Redis so callbacks survive replicas.
       ENV_ARGS+=(
         "GCP_PROJECT_ID=${GCP_PROJECT_ID}"
-        "VAULT_PROVIDER=gcp"
         "BASE_URL=${AUTH_URL}"
+        "OAUTH_CALLBACK_BASE_URL=${API_URL}"
+        "OAUTH_STATE_PROVIDER=redis"
         "WEB_APP_URL=${WEB_URL}"
+        "TIKTOK_CLIENT_ID=${TIKTOK_CLIENT_ID}"
+        "INSTAGRAM_CLIENT_ID=${INSTAGRAM_CLIENT_ID}"
+        "YOUTUBE_CLIENT_ID=${YOUTUBE_CLIENT_ID}"
+        "LINKEDIN_CLIENT_ID=${LINKEDIN_CLIENT_ID}"
+        "FACEBOOK_CLIENT_ID=${FACEBOOK_CLIENT_ID}"
       )
+      ENV_ARGS+=("META_GRAPH_API_VERSION=${META_GRAPH_API_VERSION:-v23.0}")
+      ;;
+
+    publishing-service)
+      ENV_ARGS+=(
+        "TIKTOK_CLIENT_ID=${TIKTOK_CLIENT_ID}"
+        "INSTAGRAM_CLIENT_ID=${INSTAGRAM_CLIENT_ID}"
+        "YOUTUBE_CLIENT_ID=${YOUTUBE_CLIENT_ID}"
+        "YOUTUBE_API_KEY=${YOUTUBE_API_KEY}"
+        "LINKEDIN_CLIENT_ID=${LINKEDIN_CLIENT_ID}"
+        "FACEBOOK_CLIENT_ID=${FACEBOOK_CLIENT_ID}"
+      )
+      ENV_ARGS+=("META_GRAPH_API_VERSION=${META_GRAPH_API_VERSION:-v23.0}")
       ;;
 
     web)

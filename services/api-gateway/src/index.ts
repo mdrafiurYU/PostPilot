@@ -255,8 +255,10 @@ function validateWsToken(req: IncomingMessage): boolean {
 // Only auth endpoints that must work before a session exists are allowed
 // through here; everything else falls through to requireAuth below.
 const authProxy = proxy(SERVICES.auth, '/auth')
+// /connect is intentionally authenticated: the gateway supplies x-creator-id
+// from the JWT so a caller cannot start an OAuth flow for another creator.
 const PUBLIC_AUTH_PATTERN =
-  /^\/(signup|login|forgot-password|reset-password|verify-email|resend-verification)$|^\/[^/]+\/(connect|callback)$/
+  /^\/(signup|login|forgot-password|reset-password|verify-email|resend-verification)$|^\/[^/]+\/callback$/
 
 app.use('/auth', (req: Request, res: Response, next: NextFunction) => {
   if (PUBLIC_AUTH_PATTERN.test(req.path)) {
