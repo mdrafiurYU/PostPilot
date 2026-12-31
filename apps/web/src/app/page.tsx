@@ -430,7 +430,7 @@ export default function Home() {
       {/* Footer */}
       <footer className="border-t border-white/10 bg-[#070312] text-gray-400">
         <div className="mx-auto max-w-6xl px-6 py-12">
-          <div className="grid gap-10 md:grid-cols-[1.5fr_1fr_1fr_1fr]">
+          <div className="grid gap-10 md:grid-cols-[1.5fr_1fr_1fr_1fr_1fr]">
             <div>
               <Link href="/" className="flex items-center gap-2 text-lg font-semibold text-white">
                 <Sparkles className="h-5 w-5 text-cyan-400" />
@@ -444,9 +444,9 @@ export default function Home() {
             <FooterColumn
               title="Product"
               links={[
-                ['Features', '#features'],
-                ['How it works', '#how-it-works'],
-                ['FAQ', '#faq'],
+                ['Features', '/#features'],
+                ['How it works', '/#how-it-works'],
+                ['FAQ', '/#faq'],
               ]}
             />
             <FooterColumn
@@ -465,6 +465,13 @@ export default function Home() {
                 ['Create account', '/signup'],
                 ['Channels', '/channels'],
                 ['Settings', '/settings'],
+              ]}
+            />
+            <FooterColumn
+              title="Legal"
+              links={[
+                ['Privacy Policy', '/privacy'],
+                ['Terms of Service', '/terms'],
               ]}
             />
           </div>

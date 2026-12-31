@@ -5,9 +5,9 @@ import Link from 'next/link'
 import { Menu, Sparkles, X } from 'lucide-react'
 
 const LINKS = [
-  { href: '#features', label: 'Features' },
-  { href: '#how-it-works', label: 'How it works' },
-  { href: '#faq', label: 'FAQ' },
+  { href: '/#features', label: 'Features' },
+  { href: '/#how-it-works', label: 'How it works' },
+  { href: '/#faq', label: 'FAQ' },
 ]
 
 export function MarketingNav() {
